@@ -120,7 +120,7 @@ func hasDatabase(ctx context.Context) bool {
 // that contain its mark.
 var advice = []struct{ mark, text string }{
 	{"://", "Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."},
-	{emailPrefix, "Email: save that it was sent and check that first, or accept it with app.Allow."},
+	{emailPrefix, "Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."},
 	{rowPrefix, "Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."},
 }
 

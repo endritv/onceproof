@@ -139,14 +139,32 @@ var scenarios = map[string]func(run *workflow.Run, s scenario) error{
 	"unsafe queued email": func(run *workflow.Run, _ scenario) error {
 		return run.Do("send receipt", func(ctx context.Context) error { return customer.Queue(ctx, receipt{}) })
 	},
-	"email sent once": func(run *workflow.Run, _ scenario) error {
+	"email with the step's key": func(run *workflow.Run, _ scenario) error {
 		return run.Do("send receipt", func(ctx context.Context) error {
-			key := workflow.CurrentStep(ctx).Key
-			sent, err := db.Table("payments").Where("note", "=", key).Exists(ctx)
-			if err != nil || sent {
+			email, err := keyedReceipt(ctx)
+			if err != nil {
 				return err
 			}
-			return errors.Join(customer.Send(ctx, receipt{}), pay(ctx, key))
+			return customer.SendEmail(ctx, email)
+		})
+	},
+	"queued email with the step's key": func(run *workflow.Run, _ scenario) error {
+		return run.Do("send receipt", func(ctx context.Context) error {
+			email, err := keyedReceipt(ctx)
+			if err != nil {
+				return err
+			}
+			return customer.QueueEmail(ctx, email)
+		})
+	},
+	"emails without an ID": func(run *workflow.Run, _ scenario) error {
+		return run.Do("send receipt", func(ctx context.Context) error {
+			email, err := keyedReceipt(ctx)
+			if err != nil {
+				return err
+			}
+			email.ID = ""
+			return customer.SendEmail(ctx, email)
 		})
 	},
 	"unsafe row": func(run *workflow.Run, _ scenario) error {
@@ -181,6 +199,17 @@ func (receipt) Build(context.Context) mail.Message {
 }
 
 var customer = mail.To(mail.Address{Email: "customer@example.test"})
+
+// keyedReceipt returns a receipt that has the same ID each time its step runs.
+func keyedReceipt(ctx context.Context) (*mail.Email, error) {
+	email, err := customer.Render(ctx, receipt{})
+	if err != nil {
+		return nil, err
+	}
+	email.ID = workflow.CurrentStep(ctx).Key
+
+	return email, nil
+}
 
 func pay(ctx context.Context, note string) error {
 	_, err := db.Exec(ctx, "insert into payments (note) values (?)", note)
@@ -250,7 +279,9 @@ func TestWorkflowReportsRepeats(t *testing.T) {
 		{"steps at once", nil},
 		{"unsafe email", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
 		{"unsafe queued email", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
-		{"email sent once", nil},
+		{"email with the step's key", nil},
+		{"queued email with the step's key", nil},
+		{"emails without an ID", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
 		{"unsafe row", []string{`the step "save payment": row in payments 1 2`}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
@@ -373,7 +404,7 @@ func TestDescribe(t *testing.T) {
 	const (
 		header = "onceproof: a crash after the step \"pay\" repeats work\n"
 		key    = "\n  Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."
-		email  = "\n  Email: save that it was sent and check that first, or accept it with app.Allow."
+		email  = "\n  Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."
 		row    = "\n  Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."
 	)
 	for _, test := range []struct {

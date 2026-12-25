@@ -49,12 +49,7 @@ func (a *App) effectsOf(run func() error) (map[string]int, error) {
 // effects returns how often each effect has happened so far.
 func (a *App) effects() (map[string]int, error) {
 	effects := countRequests(a.HTTP.Sent())
-	for _, email := range a.Mail.Emails() {
-		effects[emailPrefix+email.MailableName]++
-	}
-	for _, email := range a.Mail.QueuedEmails() {
-		effects[emailPrefix+email.MailableName]++
-	}
+	a.countEmails(effects)
 	if err := a.countRows(effects); err != nil {
 		return nil, err
 	}
@@ -63,6 +58,23 @@ func (a *App) effects() (map[string]int, error) {
 	}
 
 	return effects, nil
+}
+
+// countEmails adds the sent and queued emails to effects. Emails with one ID
+// count once, because a provider that honours the ID delivers only the first.
+func (a *App) countEmails(effects map[string]int) {
+	emails := a.Mail.Emails()
+	for _, queued := range a.Mail.QueuedEmails() {
+		emails = append(emails, queued.Email)
+	}
+	seen := map[string]bool{}
+	for _, email := range emails {
+		if email.ID != "" && seen[email.ID] {
+			continue
+		}
+		seen[email.ID] = true
+		effects[emailPrefix+email.MailableName]++
+	}
 }
 
 // countRows adds the rows of every table in the default database to effects.
