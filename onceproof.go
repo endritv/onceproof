@@ -8,8 +8,10 @@
 package onceproof
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mailtest"
 )
 
 // App is the application under test. Every run gets a new one, with an empty
@@ -28,13 +31,40 @@ type App struct {
 	// HTTP answers and records the application's outgoing requests. A request
 	// without a matching response gets an empty 200 OK.
 	HTTP *httpclienttest.Fake
+	// Mail records the emails the application sends and queues.
+	Mail *mailtest.Fake
+
+	counts  map[string]func() int
+	allowed map[string]bool
+}
+
+// Count checks something that onceproof doesn't count by itself, such as calls
+// to a third-party SDK. count returns how often it has happened so far in this
+// run, and name is what the report calls it:
+//
+//	texts := smstest.New(app)
+//	app.Count("text message", func() int { return len(texts.Sent()) })
+func (a *App) Count(name string, count func() int) {
+	a.counts[name] = count
+}
+
+// Allow accepts that a crash repeats effect, because that's known to be safe.
+// Copy effect from the report, without its counts:
+//
+//	app.Allow("POST https://hooks.slack.com/services")
+//	app.Allow("email mails.OrderShipped")
+//	app.Allow("row in audit_logs")
+func (a *App) Allow(effect string) {
+	a.allowed[effect] = true
 }
 
 // Workflow fails the test when a crash makes a workflow repeat work.
 //
 // It runs the workflow once normally. Then it runs it again for each step,
 // crashing after that step's work and before Laravel saves the result, and
-// compares what the two runs did.
+// compares what the two runs did: the HTTP requests they sent, except those
+// that only read, the emails, the rows they added to the default database, and
+// anything added with [App.Count].
 //
 // Pass the application's own function for creating test clients as newClient,
 // such as the starter application's tests.New. It must use
@@ -66,13 +96,32 @@ func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larav
 	t.Helper()
 
 	client := newClient(t)
-	ctx := client.Context()
-	database := config.From(ctx).Database
-	if (database.URL != "" || database.Default != "") && !db.From(ctx).InTransaction() {
+	if ctx := client.Context(); hasDatabase(ctx) && !db.From(ctx).InTransaction() {
 		return nil, errors.New("rows from one run would reach the next: pass laraveltest.RefreshDatabase where the test client is created")
 	}
 
-	return &App{Client: client, HTTP: httpclienttest.New(client)}, nil
+	return &App{
+		Client:  client,
+		HTTP:    httpclienttest.New(client),
+		Mail:    mailtest.New(client),
+		counts:  map[string]func() int{},
+		allowed: map[string]bool{},
+	}, nil
+}
+
+// hasDatabase reports whether the application has a default database.
+func hasDatabase(ctx context.Context) bool {
+	database := config.From(ctx).Database
+
+	return database.URL != "" || database.Default != ""
+}
+
+// advice says how to make each kind of work safe to repeat, for the effects
+// that contain its mark.
+var advice = []struct{ mark, text string }{
+	{"://", "Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."},
+	{emailPrefix, "Email: save that it was sent and check that first, or accept it with app.Allow."},
+	{rowPrefix, "Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."},
 }
 
 // describe formats the work that a crash repeated.
@@ -82,7 +131,11 @@ func describe(crash string, repeats []repeat) string {
 	for _, r := range repeats {
 		fmt.Fprintf(&b, "\n  %s   expected %d, got %d", r.effect, r.want, r.got)
 	}
-	b.WriteString("\n  Send workflow.CurrentStep(ctx).Key as the Idempotency-Key header.")
+	for _, a := range advice {
+		if slices.ContainsFunc(repeats, func(r repeat) bool { return strings.Contains(r.effect, a.mark) }) {
+			b.WriteString("\n  " + a.text)
+		}
+	}
 
 	return b.String()
 }

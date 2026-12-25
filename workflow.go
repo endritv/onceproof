@@ -25,33 +25,38 @@ func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Optio
 
 	// Each run is a subtest, because a client keeps its database transaction
 	// open until its test ends, which blocks the next client's inserts.
-	run := func(t *testing.T, crashAfter string) (steps []string, did map[string]int) {
+	run := func(t *testing.T, crashAfter string) (app *App, steps []string, did map[string]int) {
 		t.Helper()
 
 		app, err := boot(t, newClient)
 		if err != nil {
 			t.Fatalf("onceproof: %v", err)
 		}
-		if steps, err = drive(app, setup(app), crashAfter); err != nil {
+		wf := setup(app)
+		did, err = app.effectsOf(func() error {
+			steps, err = drive(app, wf, crashAfter)
+			return err
+		})
+		if err != nil {
 			t.Fatalf("onceproof: %v", err)
 		}
 
-		return steps, countRequests(app.HTTP.Sent())
+		return app, steps, did
 	}
 
 	var steps []string
 	var normal map[string]int
 	if !t.Run("normal run", func(t *testing.T) {
 		t.Helper()
-		steps, normal = run(t, "")
+		_, steps, normal = run(t, "")
 	}) {
 		return
 	}
 	for _, step := range steps {
 		t.Run("crash after "+step, func(t *testing.T) {
 			t.Helper()
-			_, crashed := run(t, step)
-			if repeats := compare(normal, crashed); len(repeats) > 0 {
+			app, _, crashed := run(t, step)
+			if repeats := compare(normal, crashed, app.allowed); len(repeats) > 0 {
 				report(t, fmt.Sprintf("the step %q", step), repeats)
 			}
 		})

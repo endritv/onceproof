@@ -1,6 +1,7 @@
 package onceproof
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.laravel.com/db"
 	"go.laravel.com/httpclienttest"
 )
 
@@ -17,14 +19,82 @@ type repeat struct {
 	want, got int
 }
 
-// compare returns the work that crashed did more often than normal, in the
-// order of its names.
-func compare(normal, crashed map[string]int) []repeat {
+// The effects that aren't requests start with one of these.
+const (
+	emailPrefix = "email "
+	rowPrefix   = "row in "
+)
+
+// effectsOf returns how often each effect happened during run. What setup did
+// before it doesn't count.
+func (a *App) effectsOf(run func() error) (map[string]int, error) {
+	before, err := a.effects()
+	if err != nil {
+		return nil, err
+	}
+	if err := run(); err != nil {
+		return nil, err
+	}
+	effects, err := a.effects()
+	if err != nil {
+		return nil, err
+	}
+	for effect, count := range before {
+		effects[effect] -= count
+	}
+
+	return effects, nil
+}
+
+// effects returns how often each effect has happened so far.
+func (a *App) effects() (map[string]int, error) {
+	effects := countRequests(a.HTTP.Sent())
+	for _, email := range a.Mail.Emails() {
+		effects[emailPrefix+email.MailableName]++
+	}
+	for _, email := range a.Mail.QueuedEmails() {
+		effects[emailPrefix+email.MailableName]++
+	}
+	if err := a.countRows(effects); err != nil {
+		return nil, err
+	}
+	for name, count := range a.counts {
+		effects[name] = count()
+	}
+
+	return effects, nil
+}
+
+// countRows adds the rows of every table in the default database to effects.
+// Tables with one name in several PostgreSQL schemas count together.
+func (a *App) countRows(effects map[string]int) error {
+	ctx := a.Context()
+	if !hasDatabase(ctx) {
+		return nil
+	}
+	tables, err := db.From(ctx).Schema().Tables(ctx)
+	if err != nil {
+		return fmt.Errorf("listing the tables: %w", err)
+	}
+	for _, table := range tables {
+		rows, err := db.Table(table.Schema + "." + table.Name).Count(ctx)
+		if err != nil {
+			return fmt.Errorf("counting the rows of %s: %w", table.Name, err)
+		}
+		effects[rowPrefix+table.Name] += rows
+	}
+
+	return nil
+}
+
+// compare returns the work that crashed did more often than normal and that
+// isn't allowed, in the order of its names.
+func compare(normal, crashed map[string]int, allowed map[string]bool) []repeat {
 	normal, crashed = joinChangedURLs(normal, crashed), joinChangedURLs(crashed, normal)
 
 	var repeats []repeat
 	for _, effect := range slices.Sorted(maps.Keys(crashed)) {
-		if want, got := normal[effect], crashed[effect]; got > want {
+		if want, got := normal[effect], crashed[effect]; got > want && !allowed[effect] {
 			repeats = append(repeats, repeat{effect, want, got})
 		}
 	}
