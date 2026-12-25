@@ -84,7 +84,7 @@ func (t *Turns) Len() int {
 // something, such as "POST https://pay.test/charges". It panics if the worker
 // crashes here.
 func (w *Worker) Responded(request string) {
-	if w.crashesAfter(request, w.recovers()) {
+	if w.crashesAfter(request, CalledBy(w.recoverer)) {
 		panic(Err)
 	}
 }
@@ -114,8 +114,9 @@ func (w *Worker) crashesAfter(request string, recovers bool) bool {
 	return true
 }
 
-// recovers reports whether a panic on this goroutine would be recovered.
-func (w *Worker) recovers() bool {
+// CalledBy reports whether a function whose full name starts with name is
+// running on this goroutine.
+func CalledBy(name string) bool {
 	pcs := make([]uintptr, 64)
 	for skip := 2; ; skip += len(pcs) {
 		n := runtime.Callers(skip, pcs)
@@ -126,7 +127,7 @@ func (w *Worker) recovers() bool {
 		for more := true; more; {
 			var frame runtime.Frame
 			frame, more = frames.Next()
-			if strings.HasPrefix(frame.Function, w.recoverer) {
+			if strings.HasPrefix(frame.Function, name) {
 				return true
 			}
 		}

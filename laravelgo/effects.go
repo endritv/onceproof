@@ -2,6 +2,7 @@ package laravelgo
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/endritv/onceproof/internal/effects"
 	"go.laravel.com/db"
@@ -29,6 +30,27 @@ func (a *App) countEffects() (map[string]int, error) {
 	}
 
 	return counts, nil
+}
+
+// engineTables get rows from the workflow engine itself, not from a step.
+var engineTables = []string{"workflow_steps", "workflow_waits", "workflow_resumes", "workflow_attributes"}
+
+// notice adds step to the unseen ones if nothing was counted since the last
+// call. An empty step only starts counting.
+func (a *App) notice(step string) error {
+	counted, err := a.countEffects()
+	if err != nil {
+		return err
+	}
+	for _, table := range engineTables {
+		delete(counted, rowPrefix+table)
+	}
+	if step != "" && maps.Equal(counted, a.counted) {
+		a.unseen = append(a.unseen, step)
+	}
+	a.counted = counted
+
+	return nil
 }
 
 // countEmails adds the sent and queued emails to counts. Emails with one ID

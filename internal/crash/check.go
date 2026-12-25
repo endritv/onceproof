@@ -22,8 +22,9 @@ type Run struct {
 	// that a crash may repeat.
 	Did     map[string]int
 	Allowed map[string]bool
-	// Work names the work that finished, to crash after.
-	Work []string
+	// Work names the work that finished, to crash after, and Unseen the work
+	// in which nothing was counted.
+	Work, Unseen []string
 }
 
 // Report receives the work that a crash repeated.
@@ -52,7 +53,13 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 	}
 
 	var normal Run
-	if !run("normal run", Point{}, func(_ *testing.T, run Run) { normal = run }) {
+	if !run("normal run", Point{}, func(t *testing.T, run Run) {
+		t.Helper()
+		normal = run
+		for _, work := range run.Unseen {
+			t.Logf("onceproof: saw no work that a crash could repeat in "+label+". If it does any, such as through an SDK, add it with Count.", work)
+		}
+	}) {
 		return
 	}
 	reported := map[string]bool{}

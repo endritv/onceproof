@@ -224,7 +224,11 @@ func TestFuncFailsTheTest(t *testing.T) {
 			}
 		},
 		"no function": func(*Run) func(context.Context) error { return nil },
-		"guarded":     func(run *Run) func(context.Context) error { return guarded("")(nil, run) },
+		"no work": func(run *Run) func(context.Context) error {
+			run.Count("text message", func() int { return 0 })
+			return func(context.Context) error { return nil }
+		},
+		"guarded": func(run *Run) func(context.Context) error { return guarded("")(nil, run) },
 		"fails after a crash": func(run *Run) func(context.Context) error {
 			started, finished := false, false
 			return func(ctx context.Context) error {
@@ -302,6 +306,7 @@ func TestFuncFailsTheTest(t *testing.T) {
 		"fails after a crash":        {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "fails when it runs again", "half done"},
 		"own goroutine":              {"--- SKIP: TestFuncFailsTheTest/crash_after_response_1", "onceproof: can't crash after the response to POST https://pay.test/charges"},
 		"recovers":                   {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "recovered from the simulated crash"},
+		"no work":                    {"onceproof: saw no work that a crash could repeat in the function", "onceproof_test.go:"},
 		"panics":                     {"panic: a bug of its own"},
 		"panics in a later run":      {"panic: a bug of its own"},
 		"fewer requests after setup": {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "doesn't send the same requests in every run"},
@@ -311,7 +316,7 @@ func TestFuncFailsTheTest(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestFuncFailsTheTest$", "-test.v")
 			cmd.Env = append(os.Environ(), "ONCEPROOF_SETUP="+name)
 			out, err := cmd.CombinedOutput()
-			if passed := name == "own goroutine"; (err == nil) != passed {
+			if passed := name == "own goroutine" || name == "no work"; (err == nil) != passed {
 				t.Errorf("the test ended with %v", err)
 			}
 			for _, line := range want {

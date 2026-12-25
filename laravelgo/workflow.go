@@ -2,6 +2,7 @@ package laravelgo
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,7 +39,7 @@ func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Optio
 			return err
 		})
 
-		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: steps}, err
+		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: steps, Unseen: app.unseen}, err
 	}, report)
 }
 
@@ -60,6 +61,12 @@ func drive(app *App, wf any, at crash.Point) ([]string, error) {
 		return nil, err
 	}
 
+	if at == (crash.Point{}) {
+		store.saved = app.notice
+		if err := app.notice(""); err != nil {
+			return nil, err
+		}
+	}
 	app.worker.Start(at.Turns)
 	for range maxAdvances {
 		if err := engine.Advance(ctx, id, nil); err != nil && !errors.Is(err, crash.Err) {
@@ -76,7 +83,11 @@ func drive(app *App, wf any, at crash.Point) ([]string, error) {
 			return finished(info, at.After, app.worker.State())
 		}
 		if tokens := info.WaitingFor(); len(tokens) > 0 {
-			return nil, fmt.Errorf("the workflow waits for %q, and workflows that wait for a value aren't supported yet", strings.Join(tokens, ", "))
+			// An answer that arrives keeps the wait from timing out.
+			if err := app.answer(ctx, store.Store, tokens); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if info.WakeAt.After(app.Now()) {
 			app.TravelTo(info.WakeAt)
@@ -84,6 +95,31 @@ func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	}
 
 	return nil, fmt.Errorf("the workflow was still running after %d advances", maxAdvances)
+}
+
+// answer gives the workflow the next value for each of tokens that has one. It
+// goes to the store, because [workflow.Resume] would also let the application's
+// own engine continue the run, which never crashes.
+func (a *App) answer(ctx context.Context, store workflow.Store, tokens []string) error {
+	answered := false
+	for _, token := range tokens {
+		if len(a.answers[token]) == 0 {
+			continue
+		}
+		value, err := json.Marshal(a.answers[token][0])
+		if err != nil {
+			return fmt.Errorf("the answer for %q can't be encoded: %w", token, err)
+		}
+		if _, _, err := store.Resume(ctx, token, string(value)); err != nil {
+			return err
+		}
+		a.answers[token], answered = a.answers[token][1:], true
+	}
+	if !answered {
+		return fmt.Errorf("the workflow waits for %q, which has no answer left: add one in setup with app.Resume", strings.Join(tokens, ", "))
+	}
+
+	return nil
 }
 
 // finished returns the steps that a run completed, or why the run can't be
@@ -119,6 +155,8 @@ type crashStore struct {
 	worker *crash.Worker
 	// stopped is set when the engine sees that the crash ended the work.
 	stopped atomic.Bool
+	// saved, if set, gets the name of each step that completed.
+	saved func(step string) error
 }
 
 // Claim lets a new worker take over the run.
@@ -140,6 +178,13 @@ func (s *crashStore) Record(ctx context.Context, id workflow.RunID, lease workfl
 			s.stopped.Store(true)
 		}
 		return crash.Err
+	}
+	// Steps that run at once can't be told apart. Their work counts for the
+	// next step on the goroutine of Handle.
+	if s.saved != nil && entry.Kind == workflow.KindStep && entry.Status == workflow.Completed && crash.CalledBy("go.laravel.com/workflow.drive") {
+		if err := s.saved(entry.Name); err != nil {
+			return err
+		}
 	}
 
 	return s.Store.Record(ctx, id, lease, entry)

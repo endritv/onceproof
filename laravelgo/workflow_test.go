@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,8 +123,53 @@ var scenarios = map[string]func(run *workflow.Run, s scenario) error{
 		return nil
 	},
 	"waits for approval": func(run *workflow.Run, _ scenario) error {
-		_, err := run.WaitFor(workflow.Token[bool]("approval"))
+		_, err := run.WaitFor(approval)
 		return err
+	},
+	"approval, then charge": func(run *workflow.Run, _ scenario) error {
+		approved, err := run.WaitFor(approval)
+		if err != nil || !approved {
+			return err
+		}
+		return run.Do("charge card", func(ctx context.Context) error { return send(ctx, "POST", "/charges", "") })
+	},
+	"approval in time, then charge": func(run *workflow.Run, _ scenario) error {
+		approved, answered, err := run.WaitWithin(approval, 24*time.Hour)
+		if err != nil {
+			return err
+		}
+		if !answered {
+			return errors.New("timed out")
+		}
+		return run.Do("charge card", func(ctx context.Context) error {
+			return send(ctx, "POST", fmt.Sprintf("/charges/%v", approved), "")
+		})
+	},
+	"two votes, then charge": func(run *workflow.Run, _ scenario) error {
+		votes := run.Inbox(workflow.Token[string]("votes"))
+		first, err := votes.Next()
+		if err != nil {
+			return err
+		}
+		second, err := votes.Next()
+		if err != nil {
+			return err
+		}
+		return run.Do("charge card", func(ctx context.Context) error { return send(ctx, "POST", "/"+first+"/"+second, "") })
+	},
+	"work that can't be seen": func(run *workflow.Run, _ scenario) error {
+		if err := run.Do("charge card", func(ctx context.Context) error {
+			return send(ctx, "POST", "/charges", workflow.CurrentStep(ctx).Key)
+		}); err != nil {
+			return err
+		}
+		if err := run.Sleep(time.Hour); err != nil {
+			return err
+		}
+		if err := run.Do("send text", func(context.Context) error { texts.Add(1); return nil }); err != nil {
+			return err
+		}
+		return run.Do("save payment", func(ctx context.Context) error { return pay(ctx, "paid") })
 	},
 	"always fails": func(run *workflow.Run, _ scenario) error {
 		return run.Do("charge card", func(context.Context) error { return workflow.Fatal(errors.New("card declined")) })
@@ -240,6 +286,11 @@ var scenarios = map[string]func(run *workflow.Run, s scenario) error{
 	},
 	"no steps": func(*workflow.Run, scenario) error { return nil },
 }
+
+const approval = workflow.Token[bool]("approval")
+
+// texts counts the messages of an SDK that onceproof can't see.
+var texts atomic.Int64
 
 // api is the payment provider's address, a real server in TestWorkerProcess.
 var api = cmp.Or(os.Getenv("ONCEPROOF_API"), "https://pay.test")
@@ -436,6 +487,111 @@ func TestCount(t *testing.T) {
 	}
 }
 
+func TestResume(t *testing.T) {
+	for _, test := range []struct {
+		scenario string
+		answer   func(app *App)
+		want     string
+	}{
+		{"approval, then charge", func(app *App) { app.Resume(approval, true) }, "POST https://pay.test/charges"},
+		{"approval, then charge", func(app *App) { app.Resume(approval, false) }, ""},
+		{"approval in time, then charge", func(app *App) { app.Resume(approval, true) }, "POST https://pay.test/charges/true"},
+		{"two votes, then charge", func(app *App) {
+			app.Resume(workflow.Token[string]("votes"), "yes")
+			app.Resume(workflow.Token[string]("votes"), "no")
+		}, "POST https://pay.test/yes/no"},
+	} {
+		for _, store := range []string{"memory", "database"} {
+			t.Run(test.scenario+"/"+store, func(t *testing.T) {
+				app, err := boot(t, func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+					return newClient(t, append(with, laraveltest.Env(map[string]string{"WORKFLOW_STORE": store}))...)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				test.answer(app)
+				if _, err := drive(app, scenario{Name: test.scenario}, crash.Point{}); err != nil && test.want != "" {
+					t.Fatal(err)
+				}
+				var sent []string
+				for _, request := range app.HTTP.Sent() {
+					sent = append(sent, request.Method+" "+request.URL)
+				}
+				if got := strings.Join(sent, ", "); got != test.want {
+					t.Errorf("sent %q, want %q", got, test.want)
+				}
+			})
+		}
+	}
+}
+
+// TestCrashAfterResume checks that the work after a wait is crashed too, and
+// that every run gets the answer.
+func TestCrashAfterResume(t *testing.T) {
+	got := reports(t, "approval, then charge", func(app *App) { app.Resume(approval, true) })
+	if want := []string{`the step "charge card": POST https://pay.test/charges 1 2`}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestResumeWithoutAnAnswer(t *testing.T) {
+	for _, test := range []struct {
+		scenario string
+		answer   func(app *App)
+		want     string
+	}{
+		{"approval, then charge", func(*App) {}, `waits for "approval"`},
+		{"approval in time, then charge", func(*App) {}, `waits for "approval"`},
+		{"two votes, then charge", func(app *App) { app.Resume(workflow.Token[string]("votes"), "yes") }, `waits for "votes"`},
+		{"approval, then charge", func(app *App) { app.Resume(workflow.Token[any]("approval"), any(make(chan int))) }, "approval"},
+	} {
+		t.Run(test.scenario, func(t *testing.T) {
+			app, err := boot(t, newClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.answer(app)
+			if _, err := drive(app, scenario{Name: test.scenario}, crash.Point{}); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("got the error %v, want one with %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestStepsWithoutWork(t *testing.T) {
+	for _, test := range []struct {
+		scenario string
+		setup    func(app *App)
+		want     []string
+	}{
+		{"work that can't be seen", func(*App) {}, []string{"send text"}},
+		{"work that can't be seen", func(app *App) { app.Count("text", func() int { return int(texts.Load()) }) }, nil},
+		{"reads only", func(*App) {}, []string{"look up"}},
+		{"guarded", func(*App) {}, nil},
+		{"email with the step's key", func(*App) {}, nil},
+		{"steps at once", func(*App) {}, nil},
+		{"sleeps and retries", func(*App) {}, nil},
+	} {
+		for _, store := range []string{"memory", "database"} {
+			t.Run(test.scenario+"/"+store, func(t *testing.T) {
+				app, err := boot(t, func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+					return newClient(t, append(with, laraveltest.Env(map[string]string{"WORKFLOW_STORE": store}))...)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				test.setup(app)
+				if _, err := drive(app, scenario{Name: test.scenario}, crash.Point{}); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(app.unseen, test.want) {
+					t.Errorf("saw no work in %q, want %q", app.unseen, test.want)
+				}
+			})
+		}
+	}
+}
+
 func TestAllow(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -591,7 +747,7 @@ func TestAdvice(t *testing.T) {
 // because a failure here would fail this test too.
 func TestWorkflowFailsTheTest(t *testing.T) {
 	if name := os.Getenv("ONCEPROOF_SCENARIO"); name != "" {
-		Workflow(t, newClient, func(*App) any { return scenario{Name: name} })
+		Workflow(t, newClient, func(*App) any { return scenario{Name: strings.TrimSuffix(name, ", passes")} })
 		return
 	}
 
@@ -618,13 +774,14 @@ func TestWorkflowFailsTheTest(t *testing.T) {
 			"--- FAIL: TestWorkflowFailsTheTest/crash_after_response_2",
 		}},
 		{"recovers", []string{"--- FAIL: TestWorkflowFailsTheTest/crash_after_response_1", "recovered from the simulated crash"}},
-		{"waits for approval", []string{"--- FAIL: TestWorkflowFailsTheTest/normal_run", `onceproof: the workflow waits for "approval"`}},
+		{"waits for approval", []string{"--- FAIL: TestWorkflowFailsTheTest/normal_run", `onceproof: the workflow waits for "approval"`, "app.Resume"}},
+		{"reads only, passes", []string{`onceproof: saw no work that a crash could repeat in the step "look up"`, "workflow_test.go:"}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWorkflowFailsTheTest$", "-test.v")
 			cmd.Env = append(os.Environ(), "ONCEPROOF_SCENARIO="+test.scenario)
 			out, err := cmd.CombinedOutput()
-			if (err != nil) != (test.want != nil) {
+			if passes := test.want == nil || strings.HasSuffix(test.scenario, ", passes"); (err == nil) != passes {
 				t.Errorf("the test ended with %v", err)
 			}
 			for _, want := range test.want {

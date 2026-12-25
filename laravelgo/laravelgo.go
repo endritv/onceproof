@@ -22,6 +22,7 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
+	"go.laravel.com/workflow"
 )
 
 // App is the application under test. Every run gets a new one, with an empty
@@ -38,7 +39,13 @@ type App struct {
 
 	counts  map[string]func() int
 	allowed map[string]bool
+	answers map[string][]any
 	worker  *crash.Worker
+
+	// counted is what had happened when the last step was saved, and unseen
+	// names the steps in which nothing did.
+	counted map[string]int
+	unseen  []string
 
 	// mu guards answered, the requests whose response was seen, by their
 	// position in HTTP.Sent.
@@ -48,7 +55,8 @@ type App struct {
 
 // Count checks something that onceproof doesn't count by itself, such as calls
 // to a third-party SDK. count returns how often it has happened so far in this
-// run, and name is what the report calls it:
+// run, and name is what the report calls it. onceproof also calls count between
+// the workflow's steps:
 //
 //	texts := smstest.New(app)
 //	app.Count("text message", func() int { return len(texts.Sent()) })
@@ -64,6 +72,16 @@ func (a *App) Count(name string, count func() int) {
 //	app.Allow("row in audit_logs")
 func (a *App) Allow(effect string) {
 	a.allowed[effect] = true
+}
+
+// Resume answers a workflow that waits for token, as [workflow.Resume] does
+// when a person approves something or a webhook arrives. The workflow gets
+// value when it waits. Call Resume once for each value that it reads from an
+// inbox:
+//
+//	app.Resume(workflows.Approval(order.ID), true)
+func (a *App) Resume[T any](token workflow.Token[T], value T) {
+	a.answers[string(token)] = append(a.answers[string(token)], value)
 }
 
 // Workflow fails the test when a crash makes a workflow repeat work.
@@ -112,6 +130,7 @@ func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larav
 		counts:   map[string]func() int{},
 		allowed:  map[string]bool{},
 		worker:   crash.NewWorker("go.laravel.com/workflow."),
+		answers:  map[string][]any{},
 		answered: map[int]bool{},
 	}
 	installed := false

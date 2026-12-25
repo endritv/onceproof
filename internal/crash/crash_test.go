@@ -90,7 +90,7 @@ func TestWorkerFindsWhoRecovers(t *testing.T) {
 	worker := newWorker()
 	for _, depth := range []int{0, 63, 64, 65, 500} {
 		var found bool
-		deliver(func() { deep(depth, func() { found = worker.recovers() }) })
+		deliver(func() { deep(depth, func() { found = CalledBy(worker.recoverer) }) })
 		if !found {
 			t.Errorf("missed the function that recovers %d calls up", depth)
 		}
