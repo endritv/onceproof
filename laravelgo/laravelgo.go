@@ -10,11 +10,15 @@ package laravelgo
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
+	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
+	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+	"go.laravel.com/httpclient"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
@@ -34,6 +38,12 @@ type App struct {
 
 	counts  map[string]func() int
 	allowed map[string]bool
+	worker  *crash.Worker
+
+	// mu guards answered, the requests whose response was seen, by their
+	// position in HTTP.Sent.
+	mu       sync.Mutex
+	answered map[int]bool
 }
 
 // Count checks something that onceproof doesn't count by itself, such as calls
@@ -60,14 +70,19 @@ func (a *App) Allow(effect string) {
 //
 // It runs the workflow once normally. Then it runs it again for each step,
 // crashing after that step's work and before Laravel saves the result, and
+// for each response, crashing before the step can act on it. Each time it
 // compares what the two runs did: the HTTP requests they sent, except those
 // that only read, the emails, the rows they added to the default database, and
 // anything added with [App.Count].
 //
+// A crash is a panic, so that database transactions roll back. Workflow can't
+// crash after a request that a step sends from a goroutine of its own, and
+// skips that part of the test.
+//
 // Pass the application's own function for creating test clients as newClient,
-// such as the starter application's tests.New. It must use
-// [laraveltest.RefreshDatabase] if the application has a database. setup
-// prepares each run and returns the workflow to start:
+// such as the starter application's tests.New. It must pass the options it
+// receives on to [laraveltest.New], and use [laraveltest.RefreshDatabase] if
+// the application has a database. setup prepares each run and returns the workflow to start:
 //
 //	func TestCheckoutSurvivesACrash(t *testing.T) {
 //		laravelgo.Workflow(t, tests.New, func(app *laravelgo.App) any {
@@ -93,18 +108,60 @@ func Workflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *l
 func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client) (*App, error) {
 	t.Helper()
 
-	client := newClient(t)
+	app := &App{
+		counts:   map[string]func() int{},
+		allowed:  map[string]bool{},
+		worker:   crash.NewWorker("go.laravel.com/workflow."),
+		answered: map[int]bool{},
+	}
+	installed := false
+	client := newClient(t, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		customize := options.HTTP
+		options.HTTP = func(client *httpclient.Client) *httpclient.Client {
+			if customize != nil {
+				client = customize(client)
+			}
+			installed = true
+
+			return client.AfterResponse(app.responded)
+		}
+	}))
+	if !installed {
+		return nil, errors.New("crashes after a response would be missed: pass the options that the function for creating test clients receives on to laraveltest.New")
+	}
 	if ctx := client.Context(); hasDatabase(ctx) && !db.From(ctx).InTransaction() {
 		return nil, errors.New("rows from one run would reach the next: pass laraveltest.RefreshDatabase where the test client is created")
 	}
 
-	return &App{
-		Client:  client,
-		HTTP:    httpclienttest.New(client),
-		Mail:    mailtest.New(client),
-		counts:  map[string]func() int{},
-		allowed: map[string]bool{},
-	}, nil
+	app.Client, app.HTTP, app.Mail = client, httpclienttest.New(client), mailtest.New(client)
+
+	return app, nil
+}
+
+// responded tells the worker which request got a response. The response only
+// has an address, so the request is the first one sent there without a
+// response, or the first one anywhere after a redirect.
+func (a *App) responded(response *httpclient.Response) {
+	a.mu.Lock()
+	found, name := -1, ""
+	for i, sent := range a.HTTP.Sent() {
+		request := effects.Request{Method: sent.Method, URL: sent.URL}
+		if a.answered[i] || !request.Changes() {
+			continue
+		}
+		here := sent.URL == response.URL.String()
+		if found < 0 || here {
+			found, name = i, request.Name()
+		}
+		if here {
+			break
+		}
+	}
+	a.answered[found] = true
+	a.mu.Unlock()
+	if found >= 0 {
+		a.worker.Responded(name)
+	}
 }
 
 // hasDatabase reports whether the application has a default database.

@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/workflow"
@@ -19,55 +20,31 @@ import (
 // advance.
 const maxAdvances = 1000
 
-// checkWorkflow compares a normal run of the workflow with a run that crashes
-// after each of its steps, and reports the work that each crash repeated.
-func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report func(t *testing.T, crash string, repeats []effects.Repeat)) {
+// checkWorkflow reports the work that a crash repeats, after each step of the
+// workflow and after each response.
+func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report crash.Report) {
 	t.Helper()
 
-	// Each run is a subtest, because a client keeps its database transaction
-	// open until its test ends, which blocks the next client's inserts.
-	run := func(t *testing.T, crashAfter string) (app *App, steps []string, did map[string]int) {
+	crash.Check(t, "the step %q", func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
-
 		app, err := boot(t, newClient)
 		if err != nil {
-			t.Fatalf("onceproof: %v", err)
+			return crash.Run{}, err
 		}
 		wf := setup(app)
-		did, err = effects.During(app.countEffects, func() error {
-			steps, err = drive(app, wf, crashAfter)
+		var steps []string
+		did, err := effects.During(app.countEffects, func() error {
+			steps, err = drive(app, wf, at)
 			return err
 		})
-		if err != nil {
-			t.Fatalf("onceproof: %v", err)
-		}
 
-		return app, steps, did
-	}
-
-	var steps []string
-	var normal map[string]int
-	if !t.Run("normal run", func(t *testing.T) {
-		t.Helper()
-		_, steps, normal = run(t, "")
-	}) {
-		return
-	}
-	for _, step := range steps {
-		t.Run("crash after "+step, func(t *testing.T) {
-			t.Helper()
-			app, _, crashed := run(t, step)
-			if repeats := effects.Compare(normal, crashed, app.allowed); len(repeats) > 0 {
-				report(t, fmt.Sprintf("the step %q", step), repeats)
-			}
-		})
-	}
+		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: steps}, err
+	}, report)
 }
 
 // drive runs the workflow to its end and returns the names of the steps that
-// completed. It crashes once after the step named crashAfter, unless that's
-// empty.
-func drive(app *App, wf any, crashAfter string) ([]string, error) {
+// completed. It crashes once, at the given point.
+func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	ctx := app.Context()
 	workflows := workflow.From(ctx)
 	id, err := workflows.Save(ctx, wf)
@@ -77,22 +54,26 @@ func drive(app *App, wf any, crashAfter string) ([]string, error) {
 
 	// A second engine on the application's own store can crash without a
 	// change to the application's options.
-	store := &crashStore{Store: workflows.Store(), step: crashAfter}
+	store := &crashStore{Store: workflows.Store(), step: at.After, worker: app.worker}
 	engine, err := workflow.New(workflow.Config{Workflows: []any{wf}, Store: store, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		return nil, err
 	}
 
+	app.worker.Start(at.Turns)
 	for range maxAdvances {
-		if err := engine.Advance(ctx, id, nil); err != nil && !errors.Is(err, errCrashed) {
+		if err := engine.Advance(ctx, id, nil); err != nil && !errors.Is(err, crash.Err) {
 			return nil, err
+		}
+		if state := app.worker.State(); state.Dead && !store.stopped.Load() {
+			return nil, state.Recovered()
 		}
 		info, _, err := workflow.Find(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		if info.Status.Ended() {
-			return finished(info, crashAfter, store.crashed)
+			return finished(info, at.After, app.worker.State())
 		}
 		if tokens := info.WaitingFor(); len(tokens) > 0 {
 			return nil, fmt.Errorf("the workflow waits for %q, and workflows that wait for a value aren't supported yet", strings.Join(tokens, ", "))
@@ -107,14 +88,14 @@ func drive(app *App, wf any, crashAfter string) ([]string, error) {
 
 // finished returns the steps that a run completed, or why the run can't be
 // compared with another.
-func finished(info workflow.RunInfo, crashAfter string, crashed bool) ([]string, error) {
+func finished(info workflow.RunInfo, step string, worker crash.State) ([]string, error) {
 	switch {
-	case info.Status != workflow.Completed && crashed:
-		return nil, fmt.Errorf("the workflow completes normally, but %s after the crash that followed the step %q: %s", info.Status, crashAfter, info.Error)
+	case info.Status != workflow.Completed && worker.Crashed:
+		return nil, fmt.Errorf("the workflow completes normally, but %s after the crash: %s", info.Status, info.Error)
 	case info.Status != workflow.Completed:
 		return nil, fmt.Errorf("the workflow %s without a crash, so there is nothing to compare: %s", info.Status, info.Error)
-	case crashAfter != "" && !crashed:
-		return nil, fmt.Errorf("the workflow never reached the step %q this time, so it doesn't take the same steps in every run", crashAfter)
+	case step != "" && !worker.Crashed:
+		return nil, fmt.Errorf("the workflow never reached the step %q this time, so it doesn't take the same steps in every run", step)
 	}
 
 	var steps []string
@@ -130,43 +111,49 @@ func finished(info workflow.RunInfo, crashAfter string, crashed bool) ([]string,
 	return steps, nil
 }
 
-// errCrashed is what a crashed worker's writes fail with.
-var errCrashed = errors.New("onceproof: simulated crash")
-
-// crashStore is a workflow store whose worker crashes the first time it saves
-// the result of the step named step.
+// crashStore is a workflow store whose worker crashes when it saves the result
+// of the step named step, and that saves nothing for a dead worker.
 type crashStore struct {
 	workflow.Store
-	step string
-
-	// mu guards the fields below, because steps can run at the same time.
-	mu      sync.Mutex
-	crashed bool
-	// dead is set from the crash until the next worker claims the run.
-	dead bool
+	step   string
+	worker *crash.Worker
+	// stopped is set when the engine sees that the crash ended the work.
+	stopped atomic.Bool
 }
 
 // Claim lets a new worker take over the run.
 func (s *crashStore) Claim(ctx context.Context, id workflow.RunID, lease time.Duration) (workflow.Claim, error) {
-	s.mu.Lock()
-	s.dead = false
-	s.mu.Unlock()
+	s.worker.Replace()
 
 	return s.Store.Claim(ctx, id, lease)
 }
 
 // Record saves nothing for a dead worker, including the steps that ran beside
-// the one it crashed after.
+// the one it crashed in.
 func (s *crashStore) Record(ctx context.Context, id workflow.RunID, lease workflow.Lease, entry workflow.Entry) error {
-	s.mu.Lock()
-	if !s.crashed && entry.Kind == workflow.KindStep && entry.Name == s.step && entry.Status == workflow.Completed {
-		s.crashed, s.dead = true, true
+	if !s.worker.State().Crashed && entry.Kind == workflow.KindStep && entry.Name == s.step && entry.Status == workflow.Completed {
+		s.worker.Kill()
+		s.stopped.Store(true)
 	}
-	dead := s.dead
-	s.mu.Unlock()
-	if dead {
-		return errCrashed
+	if s.worker.State().Dead {
+		if strings.Contains(entry.Error, crash.Err.Error()) {
+			s.stopped.Store(true)
+		}
+		return crash.Err
 	}
 
 	return s.Store.Record(ctx, id, lease, entry)
+}
+
+// Release only gives up a dead worker's lease, which would otherwise expire by
+// the real clock. A dead worker can't save how the run ended.
+func (s *crashStore) Release(ctx context.Context, id workflow.RunID, lease workflow.Lease, outcome workflow.Outcome, now time.Time) error {
+	if !s.worker.State().Dead {
+		return s.Store.Release(ctx, id, lease, outcome, now)
+	}
+	if strings.Contains(outcome.Error, crash.Err.Error()) {
+		s.stopped.Store(true)
+	}
+
+	return errors.Join(crash.Err, s.Store.Release(ctx, id, lease, workflow.Outcome{Status: workflow.Waiting, WakeAt: now}, now))
 }

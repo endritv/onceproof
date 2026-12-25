@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -12,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/httpclient"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mail"
 	"go.laravel.com/str"
@@ -176,6 +179,65 @@ var scenarios = map[string]func(run *workflow.Run, s scenario) error{
 			return errors.Join(send(ctx, "POST", "/charges", ""), customer.Send(ctx, receipt{}), pay(ctx, "paid"))
 		})
 	},
+	"guarded": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error { return chargeOnce(ctx, "order", "/charges", "") })
+	},
+	"guarded, with a key": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			return chargeOnce(ctx, "order", "/charges", workflow.CurrentStep(ctx).Key)
+		})
+	},
+	"guarded, address that changes": func(run *workflow.Run, s scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			return errors.Join(chargeOnce(ctx, "a", "/customers/"+s.Slug+"/charges", ""), chargeOnce(ctx, "b", "/invoices", ""))
+		})
+	},
+	"guarded in a transaction": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error { return chargeInTransaction(ctx, "") })
+	},
+	"guarded in a transaction, with a key": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			return chargeInTransaction(ctx, workflow.CurrentStep(ctx).Key)
+		})
+	},
+	"guarded, steps at once": func(run *workflow.Run, _ scenario) error {
+		var tasks []*workflow.Task[int]
+		for _, name := range []string{"a", "b", "c"} {
+			tasks = append(tasks, run.Go(name, func(ctx context.Context) (int, error) {
+				return 0, chargeOnce(ctx, name, "/"+name, "")
+			}))
+		}
+		for _, task := range tasks {
+			if _, err := task.Wait(); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+	"charge, then look up": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			return errors.Join(send(ctx, "POST", "/charges", ""), send(ctx, "GET", "/orders", ""))
+		})
+	},
+	"request outside a step": func(run *workflow.Run, _ scenario) error {
+		if err := run.Do("look up", func(ctx context.Context) error { return send(ctx, "GET", "/orders", "") }); err != nil {
+			return err
+		}
+		return send(run, "POST", "/notify", "")
+	},
+	"own goroutine": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			done := make(chan error)
+			go func() { done <- send(ctx, "POST", "/charges", workflow.CurrentStep(ctx).Key) }()
+			return errors.Join(<-done, chargeOnce(ctx, "order", "/invoices", ""))
+		})
+	},
+	"recovers": func(run *workflow.Run, _ scenario) error {
+		return run.Do("charge card", func(ctx context.Context) error {
+			defer func() { _ = recover() }()
+			return chargeOnce(ctx, "order", "/charges", "")
+		})
+	},
 	"no steps": func(*workflow.Run, scenario) error { return nil },
 }
 
@@ -215,6 +277,36 @@ func keyedReceipt(ctx context.Context) (*mail.Email, error) {
 func pay(ctx context.Context, note string) error {
 	_, err := db.Exec(ctx, "insert into payments (note) values (?)", note)
 	return err
+}
+
+// chargeOnce charges an order that isn't marked as paid, then marks it. The
+// whole of it is safe to repeat, but a crash between the two isn't.
+func chargeOnce(ctx context.Context, order, path, key string) error {
+	paid, err := db.Table("payments").Where("note", "=", order).Exists(ctx)
+	if err != nil || paid {
+		return err
+	}
+	if err := send(ctx, "POST", path, key); err != nil {
+		return err
+	}
+
+	return pay(ctx, order)
+}
+
+// chargeInTransaction marks an order as paid before it charges, in a
+// transaction that a crash rolls back.
+func chargeInTransaction(ctx context.Context, key string) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		paid, err := db.Table("payments").Where("note", "=", "order").Exists(ctx)
+		if err != nil || paid {
+			return err
+		}
+		if err := pay(ctx, "order"); err != nil {
+			return err
+		}
+
+		return send(ctx, "POST", "/charges", key)
+	})
 }
 
 func options() laravel.Options {
@@ -284,9 +376,28 @@ func TestWorkflowReportsRepeats(t *testing.T) {
 		{"queued email with the step's key", nil},
 		{"emails without an ID", []string{`the step "send receipt": email laravelgo.receipt 1 2`}},
 		{"unsafe row", []string{`the step "save payment": row in payments 1 2`}},
+		{"guarded", []string{"the response to POST https://pay.test/charges: POST https://pay.test/charges 1 2"}},
+		{"guarded, with a key", nil},
+		{"guarded, address that changes", []string{
+			"the response to POST https://pay.test/invoices: POST https://pay.test/invoices 1 2",
+			"the response to POST https://pay.test/...: POST https://pay.test/... 1 2",
+		}},
+		{"guarded in a transaction", []string{"the response to POST https://pay.test/charges: POST https://pay.test/charges 1 2"}},
+		{"guarded in a transaction, with a key", nil},
+		{"guarded, steps at once", []string{
+			"the response to POST https://pay.test/a: POST https://pay.test/a 1 2",
+			"the response to POST https://pay.test/b: POST https://pay.test/b 1 2",
+			"the response to POST https://pay.test/c: POST https://pay.test/c 1 2",
+		}},
+		{"request outside a step", []string{"the response to POST https://pay.test/notify: POST https://pay.test/notify 1 2"}},
+		{"own goroutine", []string{"the response to POST https://pay.test/invoices: POST https://pay.test/invoices 1 2"}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
-			if got := reports(t, test.scenario); !slices.Equal(got, test.want) {
+			// Steps that run at once crash in any order.
+			got := reports(t, test.scenario)
+			slices.Sort(got)
+			slices.Sort(test.want)
+			if !slices.Equal(got, test.want) {
 				t.Errorf("got  %q\nwant %q", got, test.want)
 			}
 		})
@@ -363,7 +474,7 @@ func TestDriveExplainsWhyItCantFinish(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := drive(app, scenario{Name: test.scenario}, test.crashAfter); err == nil || !strings.Contains(err.Error(), test.want) {
+			if _, err := drive(app, scenario{Name: test.scenario}, crash.Point{After: test.crashAfter}); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Errorf("got the error %v, want one with %q", err, test.want)
 			}
 		})
@@ -375,7 +486,7 @@ func TestDriveRefusesAWorkflowTheAppDoesntKnow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := drive(app, 42, ""); err == nil {
+	if _, err := drive(app, 42, crash.Point{}); err == nil {
 		t.Error("got no error")
 	}
 }
@@ -386,6 +497,65 @@ func TestBootNeedsACleanDatabase(t *testing.T) {
 	}
 	if _, err := boot(t, keepsRows); err == nil || !strings.Contains(err.Error(), "RefreshDatabase") {
 		t.Errorf("got the error %v, want one that names RefreshDatabase", err)
+	}
+}
+
+func TestBootNeedsItsOptions(t *testing.T) {
+	dropsOptions := func(t testing.TB, _ ...laraveltest.Option) *laraveltest.Client { return newClient(t) }
+	if _, err := boot(t, dropsOptions); err == nil || !strings.Contains(err.Error(), "options") {
+		t.Errorf("got the error %v, want one about the options", err)
+	}
+}
+
+// TestCrashKeepsTheApplicationsClient checks that the crash comes on top of
+// the application's own changes to its HTTP client.
+func TestCrashKeepsTheApplicationsClient(t *testing.T) {
+	customized := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+		own := options()
+		own.HTTP = func(client *httpclient.Client) *httpclient.Client { return client.Header("X-Shop", "1") }
+		return laraveltest.New(t, own, append(with, onSQLite, laraveltest.RefreshDatabase)...)
+	}
+	var apps []*App
+	Workflow(t, customized, func(app *App) any {
+		apps = append(apps, app)
+		return scenario{Name: "stable key"}
+	})
+	for _, app := range apps {
+		for _, request := range app.HTTP.Sent() {
+			if request.Header.Get("X-Shop") != "1" {
+				t.Error("a request lacks the application's own header")
+			}
+		}
+	}
+	if len(apps) != 3 || len(apps[2].HTTP.Sent()) != 2 {
+		t.Errorf("got %d runs, want 3 with the crash after the response last", len(apps))
+	}
+}
+
+// TestReadsGetNoTurn checks that the response to a read isn't taken for the
+// response to the request before it.
+func TestReadsGetNoTurn(t *testing.T) {
+	app, err := boot(t, newClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := drive(app, scenario{Name: "charge, then look up"}, crash.Point{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.worker.Turns().Len(); got != 1 {
+		t.Errorf("got %d responses to crash after, want 1", got)
+	}
+}
+
+// TestRedirectedRequests covers a response that has another address than the
+// request that changed something.
+func TestRedirectedRequests(t *testing.T) {
+	redirect := func(app *App) {
+		app.HTTP.Respond("pay.test/charges", httpclienttest.Status(http.StatusSeeOther).WithHeader("Location", "/receipt"))
+	}
+	want := []string{"the response to POST https://pay.test/charges: POST https://pay.test/charges 1 2"}
+	if got := reports(t, "guarded", redirect); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
@@ -437,6 +607,17 @@ func TestWorkflowFailsTheTest(t *testing.T) {
 			"Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header.",
 			"workflow_test.go:",
 		}},
+		{"guarded", []string{
+			"--- FAIL: TestWorkflowFailsTheTest/crash_after_response_1",
+			"onceproof: a crash after the response to POST https://pay.test/charges repeats work",
+			"workflow_test.go:",
+		}},
+		{"own goroutine", []string{
+			"--- SKIP: TestWorkflowFailsTheTest/crash_after_response_1",
+			"onceproof: can't crash after the response to POST https://pay.test/charges",
+			"--- FAIL: TestWorkflowFailsTheTest/crash_after_response_2",
+		}},
+		{"recovers", []string{"--- FAIL: TestWorkflowFailsTheTest/crash_after_response_1", "recovered from the simulated crash"}},
 		{"waits for approval", []string{"--- FAIL: TestWorkflowFailsTheTest/normal_run", `onceproof: the workflow waits for "approval"`}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {

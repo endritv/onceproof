@@ -45,13 +45,31 @@ func reports(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 	t.Helper()
 
 	var got []string
-	checkFunc(t, setup, func(_ *testing.T, repeats []effects.Repeat) {
+	checkFunc(t, setup, func(_ *testing.T, crash string, repeats []effects.Repeat) {
 		for _, r := range repeats {
-			got = append(got, fmt.Sprintf("%s %d %d", r.Effect, r.Want, r.Got))
+			got = append(got, fmt.Sprintf("%s: %s %d %d", crash, r.Effect, r.Want, r.Got))
 		}
 	})
 
 	return got
+}
+
+// guarded charges an order that isn't marked as paid, then marks it. The
+// whole of it is safe to repeat, but a crash between the two isn't.
+func guarded(key string) func(t *testing.T, run *Run) func(context.Context) error {
+	return func(_ *testing.T, run *Run) func(context.Context) error {
+		paid := false
+		return func(ctx context.Context) error {
+			if paid {
+				return nil
+			}
+			if _, err := post(ctx, run.Client, charges, key); err != nil {
+				return err
+			}
+			paid = true
+			return nil
+		}
+	}
 }
 
 func TestFuncReportsRepeats(t *testing.T) {
@@ -65,13 +83,33 @@ func TestFuncReportsRepeats(t *testing.T) {
 				_, err := post(ctx, run.Client, charges, "")
 				return err
 			}
-		}, []string{"POST https://pay.test/charges 1 2"}},
+		}, []string{"the function: POST https://pay.test/charges 1 2"}},
 		{"the message's ID as the key", func(_ *testing.T, run *Run) func(context.Context) error {
 			return func(ctx context.Context) error {
 				_, err := post(ctx, run.Client, charges, "message-1")
 				return err
 			}
 		}, nil},
+		{"guarded", guarded(""), []string{"the response to POST https://pay.test/charges: POST https://pay.test/charges 1 2"}},
+		{"guarded, with a key", guarded("message-1"), nil},
+		{"two guarded requests", func(_ *testing.T, run *Run) func(context.Context) error {
+			paid := map[string]bool{}
+			return func(ctx context.Context) error {
+				for _, order := range []string{"a", "b"} {
+					if paid[order] {
+						continue
+					}
+					if _, err := post(ctx, run.Client, "https://pay.test/"+order, ""); err != nil {
+						return err
+					}
+					paid[order] = true
+				}
+				return nil
+			}
+		}, []string{
+			"the response to POST https://pay.test/a: POST https://pay.test/a 1 2",
+			"the response to POST https://pay.test/b: POST https://pay.test/b 1 2",
+		}},
 		{"a request that only reads", func(_ *testing.T, run *Run) func(context.Context) error {
 			return func(context.Context) error {
 				response, err := run.Client.Get("https://pay.test/balance")
@@ -91,7 +129,7 @@ func TestFuncReportsRepeats(t *testing.T) {
 				group.Wait()
 				return errors.Join(errs...)
 			}
-		}, []string{"POST https://pay.test/charges 5 10"}},
+		}, []string{"the function: POST https://pay.test/charges 5 10"}},
 		{"a request in setup", func(t *testing.T, run *Run) func(context.Context) error {
 			if _, err := post(t.Context(), run.Client, charges, ""); err != nil {
 				t.Error(err)
@@ -102,7 +140,7 @@ func TestFuncReportsRepeats(t *testing.T) {
 			texts := 3
 			run.Count("text message", func() int { return texts })
 			return func(context.Context) error { texts++; return nil }
-		}, []string{"text message 1 2"}},
+		}, []string{"the function: text message 1 2"}},
 		{"one of two allowed", func(_ *testing.T, run *Run) func(context.Context) error {
 			run.Allow("POST https://pay.test/charges")
 			return func(ctx context.Context) error {
@@ -110,7 +148,7 @@ func TestFuncReportsRepeats(t *testing.T) {
 				_, refund := post(ctx, run.Client, "https://pay.test/refunds", "")
 				return errors.Join(charge, refund)
 			}
-		}, []string{"POST https://pay.test/refunds 1 2"}},
+		}, []string{"the function: POST https://pay.test/refunds 1 2"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := reports(t, test.setup); !slices.Equal(got, test.want) {
@@ -165,6 +203,7 @@ func TestClientStopsWithTheContext(t *testing.T) {
 // TestFuncFailsTheTest checks failures in a child process, because they would
 // fail this test too.
 func TestFuncFailsTheTest(t *testing.T) {
+	runs := 0
 	setups := map[string]func(run *Run) func(context.Context) error{
 		"unsafe": func(run *Run) func(context.Context) error {
 			return func(ctx context.Context) error {
@@ -185,6 +224,60 @@ func TestFuncFailsTheTest(t *testing.T) {
 			}
 		},
 		"no function": func(*Run) func(context.Context) error { return nil },
+		"guarded":     func(run *Run) func(context.Context) error { return guarded("")(nil, run) },
+		"fails after a crash": func(run *Run) func(context.Context) error {
+			started, finished := false, false
+			return func(ctx context.Context) error {
+				if started && !finished {
+					return errors.New("half done")
+				}
+				started = true
+				if _, err := post(ctx, run.Client, charges, "message-1"); err != nil {
+					return err
+				}
+				finished = true
+				return nil
+			}
+		},
+		"own goroutine": func(run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				done := make(chan error)
+				go func() {
+					_, err := post(ctx, run.Client, charges, "message-1")
+					done <- err
+				}()
+				return <-done
+			}
+		},
+		"recovers": func(run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				defer func() { _ = recover() }()
+				return guarded("")(nil, run)(ctx)
+			}
+		},
+		"panics": func(*Run) func(context.Context) error {
+			return func(context.Context) error { panic("a bug of its own") }
+		},
+		"panics in a later run": func(run *Run) func(context.Context) error {
+			runs++
+			if runs > 2 {
+				return func(context.Context) error { panic("a bug of its own") }
+			}
+			return func(ctx context.Context) error {
+				_, err := post(ctx, run.Client, charges, "message-1")
+				return err
+			}
+		},
+		"fewer requests after setup": func(run *Run) func(context.Context) error {
+			runs++
+			if runs > 2 {
+				return func(context.Context) error { return nil }
+			}
+			return func(ctx context.Context) error {
+				_, err := post(ctx, run.Client, charges, "message-1")
+				return err
+			}
+		},
 	}
 	if name := os.Getenv("ONCEPROOF_SETUP"); name != "" {
 		Func(t, func(_ *testing.T, run *Run) func(context.Context) error { return setups[name](run) })
@@ -201,14 +294,25 @@ func TestFuncFailsTheTest(t *testing.T) {
 		},
 		"always fails": {"--- FAIL: TestFuncFailsTheTest/normal_run", "fails without a crash", "card declined"},
 		"fails again":  {"--- FAIL: TestFuncFailsTheTest/crash_after_the_function", "fails when it runs again", "duplicate order"},
-		"no function":  {"--- FAIL: TestFuncFailsTheTest/normal_run", "setup returned no function"},
+		"guarded": {
+			"--- FAIL: TestFuncFailsTheTest/crash_after_response_1",
+			"onceproof: a crash after the response to POST https://pay.test/charges repeats work",
+			"onceproof_test.go:",
+		},
+		"fails after a crash":        {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "fails when it runs again", "half done"},
+		"own goroutine":              {"--- SKIP: TestFuncFailsTheTest/crash_after_response_1", "onceproof: can't crash after the response to POST https://pay.test/charges"},
+		"recovers":                   {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "recovered from the simulated crash"},
+		"panics":                     {"panic: a bug of its own"},
+		"panics in a later run":      {"panic: a bug of its own"},
+		"fewer requests after setup": {"--- FAIL: TestFuncFailsTheTest/crash_after_response_1", "doesn't send the same requests in every run"},
+		"no function":                {"--- FAIL: TestFuncFailsTheTest/normal_run", "setup returned no function"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestFuncFailsTheTest$", "-test.v")
 			cmd.Env = append(os.Environ(), "ONCEPROOF_SETUP="+name)
 			out, err := cmd.CombinedOutput()
-			if err == nil {
-				t.Error("the test passed")
+			if passed := name == "own goroutine"; (err == nil) != passed {
+				t.Errorf("the test ended with %v", err)
 			}
 			for _, line := range want {
 				if !strings.Contains(string(out), line) {

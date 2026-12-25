@@ -11,9 +11,11 @@ package onceproof
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
+	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
 )
 
@@ -28,6 +30,7 @@ type Run struct {
 	Responses *http.ServeMux
 
 	requests *recorder
+	worker   *crash.Worker
 	counts   map[string]func() int
 	allowed  map[string]bool
 }
@@ -52,9 +55,15 @@ func (r *Run) Allow(effect string) {
 // Func fails the test when running a function again repeats work.
 //
 // It runs the function once normally. Then it starts over and runs it twice,
-// as a queue does when a worker stops before it can confirm the message, and
-// compares what happened: the requests sent with [Run.Client], except those
-// that only read, and anything added with [Run.Count].
+// as a queue does when a worker stops before it can confirm the message. It
+// does the same with a crash right after each response, before the function
+// can act on it. Each time it compares what happened: the requests sent with
+// [Run.Client], except those that only read, and anything added with
+// [Run.Count].
+//
+// A crash is a panic, so that database transactions roll back. Func can't
+// crash after a request that the function sends from a goroutine of its own,
+// and skips that part of the test.
 //
 // setup prepares each run and returns the function to test. Create everything
 // that the function changes in setup, so that nothing is left from the run
@@ -71,9 +80,9 @@ func (r *Run) Allow(effect string) {
 func Func(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) {
 	t.Helper()
 
-	checkFunc(t, setup, func(t *testing.T, repeats []effects.Repeat) {
+	checkFunc(t, setup, func(t *testing.T, crash string, repeats []effects.Repeat) {
 		t.Helper()
-		t.Error(effects.Describe("the function", repeats, advice))
+		t.Error(effects.Describe(crash, repeats, advice))
 	})
 }
 
@@ -82,51 +91,63 @@ var advice = []effects.Advice{
 	{Mark: effects.RequestMark, Text: "Request: send an Idempotency-Key header that is the same each time the message is delivered, such as the message's ID."},
 }
 
-// checkFunc compares one run of the function with two in a row, and reports
-// the work that the second one repeated.
-func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, report func(t *testing.T, repeats []effects.Repeat)) {
+// checkFunc reports the work that running the function again repeats, after it
+// finished and after each response.
+func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, report crash.Report) {
 	t.Helper()
 
-	var normal map[string]int
-	if !t.Run("normal run", func(t *testing.T) {
+	crash.Check(t, "%s", func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
 		run, function := prepare(t, setup)
-		did, err := effects.During(run.countEffects, func() error { return function(t.Context()) })
-		if err != nil {
-			t.Fatalf("onceproof: the function fails without a crash, so there is nothing to compare: %v", err)
-		}
-		normal = did
-	}) {
-		return
+		run.worker.Start(at.Turns)
+		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
+
+		return crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
+	}, report)
+}
+
+// deliver runs the function, and runs it again if there is a crash.
+func (r *Run) deliver(ctx context.Context, function func(context.Context) error, at crash.Point) error {
+	panicked, err := untilCrash(ctx, r.worker, function)
+	state := r.worker.State()
+	switch {
+	case state.Crashed && !panicked:
+		return state.Recovered()
+	case err != nil:
+		return fmt.Errorf("the function fails without a crash, so there is nothing to compare: %w", err)
+	case !state.Crashed && at.After == "":
+		return nil
 	}
-	t.Run("crash after the function", func(t *testing.T) {
-		t.Helper()
-		run, function := prepare(t, setup)
-		crashed, err := effects.During(run.countEffects, func() error {
-			if err := function(t.Context()); err != nil {
-				return err
-			}
-			return function(t.Context())
-		})
-		if err != nil {
-			t.Fatalf("onceproof: the function succeeds once, but fails when it runs again: %v", err)
+	if err := function(ctx); err != nil {
+		return fmt.Errorf("the function succeeds normally, but fails when it runs again after a crash: %w", err)
+	}
+
+	return nil
+}
+
+// untilCrash runs the function and recovers a simulated crash, but no other
+// panic. [crash.Worker] looks for its name on the stack.
+func untilCrash(ctx context.Context, worker *crash.Worker, function func(context.Context) error) (panicked bool, err error) {
+	defer func() {
+		if worker.State().Crashed {
+			panicked = recover() != nil
 		}
-		if repeats := effects.Compare(normal, crashed, run.allowed); len(repeats) > 0 {
-			report(t, repeats)
-		}
-	})
+	}()
+
+	return false, function(ctx)
 }
 
 // prepare creates a run and the function to test in it.
 func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) (*Run, func(context.Context) error) {
 	t.Helper()
 
-	responses := http.NewServeMux()
-	requests := &recorder{responses: responses}
+	responses, worker := http.NewServeMux(), crash.NewWorker("github.com/endritv/onceproof.untilCrash")
+	requests := &recorder{responses: responses, worker: worker}
 	run := &Run{
 		Client:    &http.Client{Transport: requests},
 		Responses: responses,
 		requests:  requests,
+		worker:    worker,
 		counts:    map[string]func() int{},
 		allowed:   map[string]bool{},
 	}

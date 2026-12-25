@@ -25,6 +25,16 @@ type Request struct {
 	Body        []byte
 }
 
+// Changes reports whether the request can change something on the server.
+func (r Request) Changes() bool {
+	return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+}
+
+// Name returns what a report calls the request.
+func (r Request) Name() string {
+	return r.Method + " " + address(r.URL)
+}
+
 // Advice says how to make work safe to repeat, for the effects that contain
 // Mark.
 type Advice struct{ Mark, Text string }
@@ -91,11 +101,11 @@ func joinChangedURLs(counts, other map[string]int) map[string]int {
 func CountRequests(sent []Request) map[string]int {
 	counts, seen := map[string]int{}, map[string]bool{}
 	for _, request := range sent {
-		identity := ""
-		switch request.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !request.Changes() {
 			continue
-		case http.MethodPut, http.MethodDelete:
+		}
+		identity := ""
+		if request.Method == http.MethodPut || request.Method == http.MethodDelete {
 			// Sending the same one again changes nothing.
 			identity = request.URL + "\n" + string(request.Body)
 		}
@@ -109,7 +119,7 @@ func CountRequests(sent []Request) map[string]int {
 			}
 			seen[identity] = true
 		}
-		counts[request.Method+" "+address(request.URL)]++
+		counts[request.Name()]++
 	}
 
 	return counts

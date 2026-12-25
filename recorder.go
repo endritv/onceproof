@@ -8,19 +8,22 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
 )
 
 // recorder is a transport that records requests and answers them itself.
 type recorder struct {
 	responses *http.ServeMux
+	worker    *crash.Worker
 
 	// mu guards sent, because a function can send requests at the same time.
 	mu   sync.Mutex
 	sent []effects.Request
 }
 
-// RoundTrip records the request and returns its stubbed response.
+// RoundTrip records the request and returns its stubbed response, unless the
+// worker crashes after it.
 func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	var body []byte
 	if request.Body != nil {
@@ -34,8 +37,9 @@ func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
+	sent := effects.Request{Method: request.Method, URL: request.URL.String(), Header: request.Header.Clone(), Body: body}
 	r.mu.Lock()
-	r.sent = append(r.sent, effects.Request{Method: request.Method, URL: request.URL.String(), Header: request.Header.Clone(), Body: body})
+	r.sent = append(r.sent, sent)
 	r.mu.Unlock()
 
 	// A handler expects the request as a server receives it.
@@ -51,6 +55,9 @@ func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 	response := answer.Result()
 	response.Request = request
+	if sent.Changes() {
+		r.worker.Responded(sent.Name())
+	}
 
 	return response, nil
 }
