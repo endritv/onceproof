@@ -1,0 +1,223 @@
+package onceproof
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/endritv/onceproof/internal/effects"
+)
+
+const charges = "https://pay.test/charges"
+
+// post sends a request with an idempotency key, unless key is empty, and
+// returns the answer's body.
+func post(ctx context.Context, client *http.Client, url, key string) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader("{}"))
+	if err != nil {
+		return "", err
+	}
+	if key != "" {
+		request.Header.Set("Idempotency-Key", key)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+
+	return string(body), err
+}
+
+// reports checks the function and returns what was reported, a line for each
+// repeat.
+func reports(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) []string {
+	t.Helper()
+
+	var got []string
+	checkFunc(t, setup, func(_ *testing.T, repeats []effects.Repeat) {
+		for _, r := range repeats {
+			got = append(got, fmt.Sprintf("%s %d %d", r.Effect, r.Want, r.Got))
+		}
+	})
+
+	return got
+}
+
+func TestFuncReportsRepeats(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(t *testing.T, run *Run) func(context.Context) error
+		want  []string
+	}{
+		{"no key", func(_ *testing.T, run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := post(ctx, run.Client, charges, "")
+				return err
+			}
+		}, []string{"POST https://pay.test/charges 1 2"}},
+		{"the message's ID as the key", func(_ *testing.T, run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := post(ctx, run.Client, charges, "message-1")
+				return err
+			}
+		}, nil},
+		{"a request that only reads", func(_ *testing.T, run *Run) func(context.Context) error {
+			return func(context.Context) error {
+				response, err := run.Client.Get("https://pay.test/balance")
+				if err != nil {
+					return err
+				}
+				return response.Body.Close()
+			}
+		}, nil},
+		{"requests at once", func(_ *testing.T, run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				var group sync.WaitGroup
+				errs := make([]error, 5)
+				for i := range errs {
+					group.Go(func() { _, errs[i] = post(ctx, run.Client, charges, "") })
+				}
+				group.Wait()
+				return errors.Join(errs...)
+			}
+		}, []string{"POST https://pay.test/charges 5 10"}},
+		{"a request in setup", func(t *testing.T, run *Run) func(context.Context) error {
+			if _, err := post(t.Context(), run.Client, charges, ""); err != nil {
+				t.Error(err)
+			}
+			return func(context.Context) error { return nil }
+		}, nil},
+		{"a custom count", func(_ *testing.T, run *Run) func(context.Context) error {
+			texts := 3
+			run.Count("text message", func() int { return texts })
+			return func(context.Context) error { texts++; return nil }
+		}, []string{"text message 1 2"}},
+		{"one of two allowed", func(_ *testing.T, run *Run) func(context.Context) error {
+			run.Allow("POST https://pay.test/charges")
+			return func(ctx context.Context) error {
+				_, charge := post(ctx, run.Client, charges, "")
+				_, refund := post(ctx, run.Client, "https://pay.test/refunds", "")
+				return errors.Join(charge, refund)
+			}
+		}, []string{"POST https://pay.test/refunds 1 2"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := reports(t, test.setup); !slices.Equal(got, test.want) {
+				t.Errorf("got  %q\nwant %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestResponses(t *testing.T) {
+	Func(t, func(t *testing.T, run *Run) func(context.Context) error {
+		run.Responses.HandleFunc("POST pay.test/charges", func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(w, "charged %s", body)
+		})
+		return func(ctx context.Context) error {
+			for url, want := range map[string]string{charges: "charged {}", "https://pay.test/other": "", "https://other.test/charges": ""} {
+				if got, err := post(ctx, run.Client, url, "message-1"); err != nil || got != want {
+					t.Errorf("%s answered %q and the error %v, want %q", url, got, err, want)
+				}
+			}
+			// A client may leave out Host and Body.
+			response, err := run.Client.Do(&http.Request{Method: http.MethodPost, URL: &url.URL{Scheme: "https", Host: "pay.test", Path: "/charges"}, Header: http.Header{"Idempotency-Key": {"message-2"}}})
+			if err != nil {
+				return err
+			}
+			if response.StatusCode != http.StatusCreated || response.Request == nil {
+				t.Errorf("got the status %d for the request %v", response.StatusCode, response.Request)
+			}
+			return response.Body.Close()
+		}
+	})
+}
+
+func TestClientStopsWithTheContext(t *testing.T) {
+	Func(t, func(t *testing.T, run *Run) func(context.Context) error {
+		return func(ctx context.Context) error {
+			ctx, cancel := context.WithCancel(ctx)
+			cancel()
+			if _, err := post(ctx, run.Client, charges, ""); !errors.Is(err, context.Canceled) {
+				t.Errorf("got the error %v, want context.Canceled", err)
+			}
+			return nil
+		}
+	})
+}
+
+// TestFuncFailsTheTest checks failures in a child process, because they would
+// fail this test too.
+func TestFuncFailsTheTest(t *testing.T) {
+	setups := map[string]func(run *Run) func(context.Context) error{
+		"unsafe": func(run *Run) func(context.Context) error {
+			return func(ctx context.Context) error {
+				_, err := post(ctx, run.Client, charges, "")
+				return err
+			}
+		},
+		"always fails": func(*Run) func(context.Context) error {
+			return func(context.Context) error { return errors.New("card declined") }
+		},
+		"fails again": func(*Run) func(context.Context) error {
+			calls := 0
+			return func(context.Context) error {
+				if calls++; calls > 1 {
+					return errors.New("duplicate order")
+				}
+				return nil
+			}
+		},
+		"no function": func(*Run) func(context.Context) error { return nil },
+	}
+	if name := os.Getenv("ONCEPROOF_SETUP"); name != "" {
+		Func(t, func(_ *testing.T, run *Run) func(context.Context) error { return setups[name](run) })
+		return
+	}
+
+	for name, want := range map[string][]string{
+		"unsafe": {
+			"--- FAIL: TestFuncFailsTheTest/crash_after_the_function",
+			"onceproof: a crash after the function repeats work",
+			"POST https://pay.test/charges   expected 1, got 2",
+			"Request: send an Idempotency-Key header",
+			"onceproof_test.go:",
+		},
+		"always fails": {"--- FAIL: TestFuncFailsTheTest/normal_run", "fails without a crash", "card declined"},
+		"fails again":  {"--- FAIL: TestFuncFailsTheTest/crash_after_the_function", "fails when it runs again", "duplicate order"},
+		"no function":  {"--- FAIL: TestFuncFailsTheTest/normal_run", "setup returned no function"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestFuncFailsTheTest$", "-test.v")
+			cmd.Env = append(os.Environ(), "ONCEPROOF_SETUP="+name)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Error("the test passed")
+			}
+			for _, line := range want {
+				if !strings.Contains(string(out), line) {
+					t.Errorf("the output has no %q", line)
+				}
+			}
+			if t.Failed() {
+				t.Logf("%s", out)
+			}
+		})
+	}
+}

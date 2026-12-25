@@ -1,4 +1,4 @@
-package onceproof
+package laravelgo
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endritv/onceproof/internal/effects"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/workflow"
 )
@@ -20,7 +21,7 @@ const maxAdvances = 1000
 
 // checkWorkflow compares a normal run of the workflow with a run that crashes
 // after each of its steps, and reports the work that each crash repeated.
-func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report func(t *testing.T, crash string, repeats []repeat)) {
+func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report func(t *testing.T, crash string, repeats []effects.Repeat)) {
 	t.Helper()
 
 	// Each run is a subtest, because a client keeps its database transaction
@@ -33,7 +34,7 @@ func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Optio
 			t.Fatalf("onceproof: %v", err)
 		}
 		wf := setup(app)
-		did, err = app.effectsOf(func() error {
+		did, err = effects.During(app.countEffects, func() error {
 			steps, err = drive(app, wf, crashAfter)
 			return err
 		})
@@ -56,7 +57,7 @@ func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Optio
 		t.Run("crash after "+step, func(t *testing.T) {
 			t.Helper()
 			app, _, crashed := run(t, step)
-			if repeats := compare(normal, crashed, app.allowed); len(repeats) > 0 {
+			if repeats := effects.Compare(normal, crashed, app.allowed); len(repeats) > 0 {
 				report(t, fmt.Sprintf("the step %q", step), repeats)
 			}
 		})

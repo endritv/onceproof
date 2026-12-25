@@ -1,0 +1,122 @@
+// Package laravelgo tests that Laravel Go workflows survive a crash.
+//
+// A worker can stop after a step has done its work but before Laravel saves
+// the step's result. Laravel then runs the step again, and work that isn't
+// protected happens twice, such as charging a card. [Workflow] makes that
+// happen in a test, once after each step, and fails the test when a crash
+// repeats work.
+package laravelgo
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/endritv/onceproof/internal/effects"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/mailtest"
+)
+
+// App is the application under test. Every run gets a new one, with an empty
+// database and its own fakes.
+type App struct {
+	// Client is the application's test client, for seeding data with
+	// factories and seeders.
+	*laraveltest.Client
+	// HTTP answers and records the application's outgoing requests. A request
+	// without a matching response gets an empty 200 OK.
+	HTTP *httpclienttest.Fake
+	// Mail records the emails the application sends and queues.
+	Mail *mailtest.Fake
+
+	counts  map[string]func() int
+	allowed map[string]bool
+}
+
+// Count checks something that onceproof doesn't count by itself, such as calls
+// to a third-party SDK. count returns how often it has happened so far in this
+// run, and name is what the report calls it:
+//
+//	texts := smstest.New(app)
+//	app.Count("text message", func() int { return len(texts.Sent()) })
+func (a *App) Count(name string, count func() int) {
+	a.counts[name] = count
+}
+
+// Allow accepts that a crash repeats effect, because that's known to be safe.
+// Copy effect from the report, without its counts:
+//
+//	app.Allow("POST https://hooks.slack.com/services")
+//	app.Allow("email mails.OrderShipped")
+//	app.Allow("row in audit_logs")
+func (a *App) Allow(effect string) {
+	a.allowed[effect] = true
+}
+
+// Workflow fails the test when a crash makes a workflow repeat work.
+//
+// It runs the workflow once normally. Then it runs it again for each step,
+// crashing after that step's work and before Laravel saves the result, and
+// compares what the two runs did: the HTTP requests they sent, except those
+// that only read, the emails, the rows they added to the default database, and
+// anything added with [App.Count].
+//
+// Pass the application's own function for creating test clients as newClient,
+// such as the starter application's tests.New. It must use
+// [laraveltest.RefreshDatabase] if the application has a database. setup
+// prepares each run and returns the workflow to start:
+//
+//	func TestCheckoutSurvivesACrash(t *testing.T) {
+//		laravelgo.Workflow(t, tests.New, func(app *laravelgo.App) any {
+//			order := app.Create(factories.Order)
+//			app.HTTP.Respond("api.stripe.com/*", httpclienttest.JSON(charge))
+//
+//			return workflows.Checkout{OrderID: order.ID}
+//		})
+//	}
+//
+// Return a workflow made from the seeded data, not from fixed IDs, because
+// PostgreSQL gives the same row a new ID in each run.
+func Workflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any) {
+	t.Helper()
+
+	checkWorkflow(t, newClient, setup, func(t *testing.T, crash string, repeats []effects.Repeat) {
+		t.Helper()
+		t.Error(effects.Describe(crash, repeats, advice))
+	})
+}
+
+// boot creates the application for one run.
+func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client) (*App, error) {
+	t.Helper()
+
+	client := newClient(t)
+	if ctx := client.Context(); hasDatabase(ctx) && !db.From(ctx).InTransaction() {
+		return nil, errors.New("rows from one run would reach the next: pass laraveltest.RefreshDatabase where the test client is created")
+	}
+
+	return &App{
+		Client:  client,
+		HTTP:    httpclienttest.New(client),
+		Mail:    mailtest.New(client),
+		counts:  map[string]func() int{},
+		allowed: map[string]bool{},
+	}, nil
+}
+
+// hasDatabase reports whether the application has a default database.
+func hasDatabase(ctx context.Context) bool {
+	database := config.From(ctx).Database
+
+	return database.URL != "" || database.Default != ""
+}
+
+// advice says how to make each kind of work in a workflow safe to repeat.
+var advice = []effects.Advice{
+	{Mark: effects.RequestMark, Text: "Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."},
+	{Mark: emailPrefix, Text: "Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."},
+	{Mark: rowPrefix, Text: "Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."},
+}

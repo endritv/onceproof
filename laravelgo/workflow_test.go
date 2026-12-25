@@ -1,4 +1,4 @@
-package onceproof
+package laravelgo
 
 import (
 	"cmp"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endritv/onceproof/internal/effects"
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
@@ -248,9 +249,9 @@ func reports(t *testing.T, name string, setups ...func(app *App)) []string {
 			setup(app)
 		}
 		return scenario{Name: name, Slug: app.Faker().Unique().Slug()}
-	}, func(_ *testing.T, crash string, repeats []repeat) {
+	}, func(_ *testing.T, crash string, repeats []effects.Repeat) {
 		for _, r := range repeats {
-			got = append(got, fmt.Sprintf("%s: %s %d %d", crash, r.effect, r.want, r.got))
+			got = append(got, fmt.Sprintf("%s: %s %d %d", crash, r.Effect, r.Want, r.Got))
 		}
 	})
 
@@ -277,11 +278,11 @@ func TestWorkflowReportsRepeats(t *testing.T) {
 		{"address that changes, unsafe", []string{`the step "tag customer": POST https://pay.test/... 1 2`}},
 		{"sleeps and retries", nil},
 		{"steps at once", nil},
-		{"unsafe email", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
-		{"unsafe queued email", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
+		{"unsafe email", []string{`the step "send receipt": email laravelgo.receipt 1 2`}},
+		{"unsafe queued email", []string{`the step "send receipt": email laravelgo.receipt 1 2`}},
 		{"email with the step's key", nil},
 		{"queued email with the step's key", nil},
-		{"emails without an ID", []string{`the step "send receipt": email onceproof.receipt 1 2`}},
+		{"emails without an ID", []string{`the step "send receipt": email laravelgo.receipt 1 2`}},
 		{"unsafe row", []string{`the step "save payment": row in payments 1 2`}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
@@ -318,7 +319,7 @@ func TestCount(t *testing.T) {
 		app.Count("receipts", func() int { return len(app.Mail.Emails()) })
 		app.Count("always three", func() int { return 3 })
 	}
-	want := []string{`the step "send receipt": email onceproof.receipt 1 2`, `the step "send receipt": receipts 1 2`}
+	want := []string{`the step "send receipt": email laravelgo.receipt 1 2`, `the step "send receipt": receipts 1 2`}
 	if got := reports(t, "unsafe email", count); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -330,9 +331,9 @@ func TestAllow(t *testing.T) {
 		allow []string
 		want  []string
 	}{
-		{"one", []string{"email onceproof.receipt"}, []string{`the step "all": POST https://pay.test/charges 1 2`, `the step "all": row in payments 1 2`}},
-		{"all", []string{"email onceproof.receipt", "POST https://pay.test/charges", "row in payments"}, nil},
-		{"something else", []string{"row in orders"}, []string{`the step "all": POST https://pay.test/charges 1 2`, `the step "all": email onceproof.receipt 1 2`, `the step "all": row in payments 1 2`}},
+		{"one", []string{"email laravelgo.receipt"}, []string{`the step "all": POST https://pay.test/charges 1 2`, `the step "all": row in payments 1 2`}},
+		{"all", []string{"email laravelgo.receipt", "POST https://pay.test/charges", "row in payments"}, nil},
+		{"something else", []string{"row in orders"}, []string{`the step "all": POST https://pay.test/charges 1 2`, `the step "all": email laravelgo.receipt 1 2`, `the step "all": row in payments 1 2`}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := reports(t, "everything twice", func(app *App) {
@@ -386,7 +387,6 @@ func TestBootNeedsACleanDatabase(t *testing.T) {
 	if _, err := boot(t, keepsRows); err == nil || !strings.Contains(err.Error(), "RefreshDatabase") {
 		t.Errorf("got the error %v, want one that names RefreshDatabase", err)
 	}
-
 }
 
 func TestWorkflowNeedsNoDatabase(t *testing.T) {
@@ -400,29 +400,20 @@ func TestWorkflowPassesASafeWorkflow(t *testing.T) {
 	Workflow(t, newClient, func(*App) any { return scenario{Name: "stable key"} })
 }
 
-func TestDescribe(t *testing.T) {
-	const (
-		header = "onceproof: a crash after the step \"pay\" repeats work\n"
-		key    = "\n  Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."
-		email  = "\n  Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."
-		row    = "\n  Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."
-	)
-	for _, test := range []struct {
-		name    string
-		repeats []repeat
-		want    string
-	}{
-		{"one advice for two requests", []repeat{{"POST https://pay.test/a", 1, 2}, {"POST https://pay.test/b", 0, 1}},
-			"  POST https://pay.test/a   expected 1, got 2\n  POST https://pay.test/b   expected 0, got 1" + key},
-		{"every kind", []repeat{{"POST https://pay.test/a", 1, 2}, {"email mails.Receipt", 1, 2}, {"row in payments", 1, 2}},
-			"  POST https://pay.test/a   expected 1, got 2\n  email mails.Receipt   expected 1, got 2\n  row in payments   expected 1, got 2" + key + email + row},
-		{"no advice for a custom count", []repeat{{"text message", 1, 2}}, "  text message   expected 1, got 2"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if got := describe(`the step "pay"`, test.repeats); got != header+test.want {
-				t.Errorf("got\n%s\nwant\n%s", got, header+test.want)
-			}
-		})
+func TestAdvice(t *testing.T) {
+	var repeats []effects.Repeat
+	for _, effect := range []string{"POST https://pay.test/a", "email mails.Receipt", "row in payments"} {
+		repeats = append(repeats, effects.Repeat{Effect: effect, Want: 1, Got: 2})
+	}
+	want := `onceproof: a crash after the step "pay" repeats work
+  POST https://pay.test/a   expected 1, got 2
+  email mails.Receipt   expected 1, got 2
+  row in payments   expected 1, got 2
+  Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header.
+  Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow.
+  Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column.`
+	if got := effects.Describe(`the step "pay"`, repeats, advice); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

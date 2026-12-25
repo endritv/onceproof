@@ -1,0 +1,71 @@
+package laravelgo
+
+import (
+	"fmt"
+
+	"github.com/endritv/onceproof/internal/effects"
+	"go.laravel.com/db"
+)
+
+// Emails and rows start with one of these in a report.
+const (
+	emailPrefix = "email "
+	rowPrefix   = "row in "
+)
+
+// countEffects returns how often each effect has happened so far.
+func (a *App) countEffects() (map[string]int, error) {
+	var sent []effects.Request
+	for _, r := range a.HTTP.Sent() {
+		sent = append(sent, effects.Request{Method: r.Method, URL: r.URL, Header: r.Header, Body: r.Body})
+	}
+	counts := effects.CountRequests(sent)
+	a.countEmails(counts)
+	if err := a.countRows(counts); err != nil {
+		return nil, err
+	}
+	for name, count := range a.counts {
+		counts[name] = count()
+	}
+
+	return counts, nil
+}
+
+// countEmails adds the sent and queued emails to counts. Emails with one ID
+// count once, because a provider that honours the ID delivers only the first.
+func (a *App) countEmails(counts map[string]int) {
+	emails := a.Mail.Emails()
+	for _, queued := range a.Mail.QueuedEmails() {
+		emails = append(emails, queued.Email)
+	}
+	seen := map[string]bool{}
+	for _, email := range emails {
+		if email.ID != "" && seen[email.ID] {
+			continue
+		}
+		seen[email.ID] = true
+		counts[emailPrefix+email.MailableName]++
+	}
+}
+
+// countRows adds the rows of every table in the default database to counts.
+// Tables with one name in several PostgreSQL schemas count together.
+func (a *App) countRows(counts map[string]int) error {
+	ctx := a.Context()
+	if !hasDatabase(ctx) {
+		return nil
+	}
+	tables, err := db.From(ctx).Schema().Tables(ctx)
+	if err != nil {
+		return fmt.Errorf("listing the tables: %w", err)
+	}
+	for _, table := range tables {
+		rows, err := db.Table(table.Schema + "." + table.Name).Count(ctx)
+		if err != nil {
+			return fmt.Errorf("counting the rows of %s: %w", table.Name, err)
+		}
+		counts[rowPrefix+table.Name] += rows
+	}
+
+	return nil
+}
