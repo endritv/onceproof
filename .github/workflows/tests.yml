@@ -1,0 +1,136 @@
+name: tests
+
+on:
+  push:
+    branches: [main, workflows]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.module }} on ${{ matrix.os }}, Go ${{ matrix.go }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        go: ["1.27.0", stable]
+        module: [".", laravelgo]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: "**/go.sum"
+      - name: Test
+        run: go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
+      - name: Coverage is at least 85%
+        run: go tool cover -func=cover.out | awk '/^total:/ { print; exit ($3 + 0 < 85) }'
+
+  databases:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PostgreSQL
+            image: postgres:18
+            port: 5432
+            health: pg_isready -U postgres
+            url: postgres://postgres:onceproof@127.0.0.1:5432/onceproof?sslmode=disable
+          - name: MySQL
+            image: mysql:8.4
+            port: 3306
+            health: mysqladmin ping -h 127.0.0.1 -ponceproof
+            url: mysql://root:onceproof@127.0.0.1:3306/onceproof
+    services:
+      database:
+        image: ${{ matrix.image }}
+        env:
+          POSTGRES_PASSWORD: onceproof
+          POSTGRES_DB: onceproof
+          MYSQL_ROOT_PASSWORD: onceproof
+          MYSQL_DATABASE: onceproof
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Test
+        working-directory: laravelgo
+        env:
+          ONCEPROOF_DATABASE: ${{ matrix.url }}
+        run: go test -race -count=1 ./...
+
+  examples:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: The fixed checkout passes
+        run: go test -count=1 ./fixed
+      - name: The broken checkout fails for the right reason
+        run: |
+          if go test -count=1 ./broken > broken.log; then exit 1; fi
+          cat broken.log
+          grep -q "POST https://api.pay.test/v1/charges   expected 1, got 2" broken.log
+          grep -q "email shop.Receipt   expected 1, got 2" broken.log
+
+  lint:
+    name: lint ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [".", laravelgo, examples]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Formatting
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go mod tidy -diff
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.14.0
+          working-directory: ${{ matrix.module }}
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

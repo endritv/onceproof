@@ -18,6 +18,8 @@ import (
 	"github.com/endritv/onceproof/internal/effects"
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
+	"go.laravel.com/db/mysql"
+	"go.laravel.com/db/postgres"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/httpclient"
 	"go.laravel.com/httpclienttest"
@@ -363,7 +365,7 @@ func chargeInTransaction(ctx context.Context, key string) error {
 
 func options() laravel.Options {
 	return laravel.Options{
-		Drivers:   []db.Driver{sqlite.Driver},
+		Drivers:   []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
 		Workflows: []any{scenario{}},
 		Jobs:      []any{task{}, billInvoice{}},
 		Migrations: []db.Migration{
@@ -378,10 +380,11 @@ func options() laravel.Options {
 	}
 }
 
-var onSQLite = laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:"})
+// onDatabase uses the database in ONCEPROOF_DATABASE, or SQLite in memory.
+var onDatabase = laraveltest.Env(map[string]string{"DATABASE_URL": cmp.Or(os.Getenv("ONCEPROOF_DATABASE"), "sqlite::memory:")})
 
 func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
-	return laraveltest.New(t, options(), append(with, onSQLite, laraveltest.RefreshDatabase)...)
+	return laraveltest.New(t, options(), append(with, onDatabase, laraveltest.RefreshDatabase)...)
 }
 
 // reports runs the scenario and returns what check reported, a line
@@ -652,7 +655,7 @@ func TestDriveRefusesAWorkflowTheAppDoesntKnow(t *testing.T) {
 
 func TestBootNeedsACleanDatabase(t *testing.T) {
 	keepsRows := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
-		return laraveltest.New(t, options(), append(with, onSQLite)...)
+		return laraveltest.New(t, options(), append(with, onDatabase)...)
 	}
 	if _, err := boot(t, keepsRows, workflows.recoverer); err == nil || !strings.Contains(err.Error(), "RefreshDatabase") {
 		t.Errorf("got the error %v, want one that names RefreshDatabase", err)
@@ -672,7 +675,7 @@ func TestCrashKeepsTheApplicationsClient(t *testing.T) {
 	customized := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		own := options()
 		own.HTTP = func(client *httpclient.Client) *httpclient.Client { return client.Header("X-Shop", "1") }
-		return laraveltest.New(t, own, append(with, onSQLite, laraveltest.RefreshDatabase)...)
+		return laraveltest.New(t, own, append(with, onDatabase, laraveltest.RefreshDatabase)...)
 	}
 	var apps []*App
 	Workflow(t, customized, func(app *App) any {

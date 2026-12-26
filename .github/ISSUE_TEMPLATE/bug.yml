@@ -1,0 +1,29 @@
+name: Bug report
+description: A wrong report, a missed repeat or a crash in onceproof itself
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest test that shows it
+      render: go
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of go test -v
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: onceproof, Go and Laravel Go, if you use it
+    validations:
+      required: true

@@ -1,0 +1,14 @@
+name: Idea
+description: Something onceproof should catch or explain better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong in your code that a test should have caught?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like onceproof to do?
