@@ -2,7 +2,7 @@ name: tests
 
 on:
   push:
-    branches: [main, workflows]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -97,8 +97,8 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: The fixed checkout passes
-        run: go test -count=1 ./fixed
+      - name: The safe examples pass
+        run: go test -count=1 ./handler ./fixed
       - name: The broken checkout fails for the right reason
         run: |
           if go test -count=1 ./broken > broken.log; then exit 1; fi

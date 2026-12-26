@@ -3,7 +3,9 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
-## Unreleased
+## 0.1.0 (2026-12-26)
+
+First release.
 
 - `onceproof.Func` tests any Go function that runs again after a crash, such as
   a message handler.

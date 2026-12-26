@@ -8,6 +8,7 @@ replace (
 )
 
 require (
+	github.com/endritv/onceproof v0.1.0
 	github.com/endritv/onceproof/laravelgo v0.0.0-00010101000000-000000000000
 	go.laravel.com v0.5.0
 )
@@ -16,7 +17,6 @@ require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/endritv/onceproof v0.0.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/gertd/go-pluralize v0.2.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
