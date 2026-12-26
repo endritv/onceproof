@@ -2,6 +2,7 @@ package crash
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -56,6 +57,9 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 	if !run("normal run", Point{}, func(t *testing.T, run Run) {
 		t.Helper()
 		normal = run
+		if !slices.ContainsFunc(slices.Collect(maps.Values(run.Did)), func(count int) bool { return count > 0 }) {
+			run.Unseen = run.Work
+		}
 		for _, work := range run.Unseen {
 			t.Logf("onceproof: saw no work that a crash could repeat in "+label+". If it does any, such as through an SDK, add it with Count.", work)
 		}

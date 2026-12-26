@@ -8,12 +8,9 @@ import (
 	"log/slog"
 	"strings"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/endritv/onceproof/internal/crash"
-	"github.com/endritv/onceproof/internal/effects"
-	"go.laravel.com/laraveltest"
 	"go.laravel.com/workflow"
 )
 
@@ -21,41 +18,27 @@ import (
 // advance.
 const maxAdvances = 1000
 
-// checkWorkflow reports the work that a crash repeats, after each step of the
-// workflow and after each response.
-func checkWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report crash.Report) {
-	t.Helper()
-
-	crash.Check(t, "the step %q", func(t *testing.T, at crash.Point) (crash.Run, error) {
-		t.Helper()
-		app, err := boot(t, newClient)
-		if err != nil {
-			return crash.Run{}, err
-		}
-		wf := setup(app)
-		var steps []string
-		did, err := effects.During(app.countEffects, func() error {
-			steps, err = drive(app, wf, at)
-			return err
-		})
-
-		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: steps, Unseen: app.unseen}, err
-	}, report)
+// workflows is how [Workflow] runs its work.
+var workflows = kind{
+	label:     "the step %q",
+	key:       "workflow.CurrentStep(ctx).Key",
+	recoverer: "go.laravel.com/workflow.",
+	run:       drive,
 }
 
 // drive runs the workflow to its end and returns the names of the steps that
 // completed. It crashes once, at the given point.
 func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	ctx := app.Context()
-	workflows := workflow.From(ctx)
-	id, err := workflows.Save(ctx, wf)
+	registry := workflow.From(ctx)
+	id, err := registry.Save(ctx, wf)
 	if err != nil {
 		return nil, err
 	}
 
 	// A second engine on the application's own store can crash without a
 	// change to the application's options.
-	store := &crashStore{Store: workflows.Store(), step: at.After, worker: app.worker}
+	store := &crashStore{Store: registry.Store(), step: at.After, worker: app.worker}
 	engine, err := workflow.New(workflow.Config{Workflows: []any{wf}, Store: store, Logger: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		return nil, err

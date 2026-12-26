@@ -1,10 +1,9 @@
-// Package laravelgo tests that Laravel Go workflows survive a crash.
+// Package laravelgo tests that Laravel Go workflows and jobs survive a crash.
 //
-// A worker can stop after a step has done its work but before Laravel saves
-// the step's result. Laravel then runs the step again, and work that isn't
-// protected happens twice, such as charging a card. [Workflow] makes that
-// happen in a test, once after each step, and fails the test when a crash
-// repeats work.
+// A worker can stop after a step or a job has done its work but before Laravel
+// saves that. Laravel then runs it again, and work that isn't protected happens
+// twice, such as charging a card. [Workflow] and [Job] make that happen in a
+// test, and fail the test when a crash repeats work.
 package laravelgo
 
 import (
@@ -116,20 +115,65 @@ func (a *App) Resume[T any](token workflow.Token[T], value T) {
 func Workflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any) {
 	t.Helper()
 
-	checkWorkflow(t, newClient, setup, func(t *testing.T, crash string, repeats []effects.Repeat) {
+	check(t, workflows, newClient, setup, workflows.report)
+}
+
+// kind is a kind of work that Laravel runs again after a crash.
+type kind struct {
+	// label is the format of a piece of work in a report.
+	label string
+	// key is the code for something that stays the same when the work runs
+	// again.
+	key string
+	// recoverer starts the names of the functions that recover its panics.
+	recoverer string
+	// run does the work with a crash at the given point, and returns the
+	// pieces that finished.
+	run func(app *App, work any, at crash.Point) ([]string, error)
+}
+
+// report fails the test.
+func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
+	t.Helper()
+	t.Error(effects.Describe(crash, repeats, advice(k.key)))
+}
+
+// check reports the work that a crash repeats, after each piece of it and after
+// each response.
+func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report crash.Report) {
+	t.Helper()
+
+	crash.Check(t, k.label, func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
-		t.Error(effects.Describe(crash, repeats, advice))
-	})
+		app, err := boot(t, newClient, k.recoverer)
+		if err != nil {
+			return crash.Run{}, err
+		}
+		work := setup(app)
+		if work == nil {
+			return crash.Run{}, errors.New("setup returned nothing to test")
+		}
+		var done []string
+		did, err := effects.During(app.countEffects, func() error {
+			done, err = k.run(app, work, at)
+			return err
+		})
+		if err == nil && done == nil {
+			t.Log("onceproof: Laravel doesn't run this job again after a crash, because its options allow only one try or one error")
+		}
+
+		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: done, Unseen: app.unseen}, err
+	}, report)
 }
 
 // boot creates the application for one run.
-func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client) (*App, error) {
+func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, recoverer string) (*App, error) {
 	t.Helper()
 
 	app := &App{
 		counts:   map[string]func() int{},
 		allowed:  map[string]bool{},
-		worker:   crash.NewWorker("go.laravel.com/workflow."),
+		worker:   crash.NewWorker(recoverer),
 		answers:  map[string][]any{},
 		answered: map[int]bool{},
 	}
@@ -190,9 +234,12 @@ func hasDatabase(ctx context.Context) bool {
 	return database.URL != "" || database.Default != ""
 }
 
-// advice says how to make each kind of work in a workflow safe to repeat.
-var advice = []effects.Advice{
-	{Mark: effects.RequestMark, Text: "Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header."},
-	{Mark: emailPrefix, Text: "Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."},
-	{Mark: rowPrefix, Text: "Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column."},
+// advice says how to make each kind of work safe to repeat. key is the code for
+// something that stays the same when the work runs again.
+func advice(key string) []effects.Advice {
+	return []effects.Advice{
+		{Mark: effects.RequestMark, Text: "Request: send " + key + " as the Idempotency-Key header."},
+		{Mark: emailPrefix, Text: "Email: render it, set its ID to " + key + " and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow."},
+		{Mark: rowPrefix, Text: "Row: insert it only if it isn't there yet, with " + key + " in a unique column."},
+	}
 }

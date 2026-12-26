@@ -23,6 +23,7 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mail"
+	"go.laravel.com/queue"
 	"go.laravel.com/str"
 	"go.laravel.com/workflow"
 )
@@ -364,6 +365,7 @@ func options() laravel.Options {
 	return laravel.Options{
 		Drivers:   []db.Driver{sqlite.Driver},
 		Workflows: []any{scenario{}},
+		Jobs:      []any{task{}, billInvoice{}},
 		Migrations: []db.Migration{
 			{Name: "create_test_tables", Run: func(ctx context.Context) error {
 				_, once := db.Exec(ctx, "create table once (id integer primary key)")
@@ -371,6 +373,7 @@ func options() laravel.Options {
 				return errors.Join(once, payments)
 			}},
 			{Name: "create_workflow_tables", Run: workflow.CreateTables},
+			{Name: "create_queue_tables", Run: queue.CreateTables},
 		},
 	}
 }
@@ -381,13 +384,13 @@ func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, options(), append(with, onSQLite, laraveltest.RefreshDatabase)...)
 }
 
-// reports runs the scenario and returns what checkWorkflow reported, a line
+// reports runs the scenario and returns what check reported, a line
 // for each repeat. The setups run before each run of the workflow.
 func reports(t *testing.T, name string, setups ...func(app *App)) []string {
 	t.Helper()
 
 	var got []string
-	checkWorkflow(t, newClient, func(app *App) any {
+	check(t, workflows, newClient, func(app *App) any {
 		for _, setup := range setups {
 			setup(app)
 		}
@@ -505,7 +508,7 @@ func TestResume(t *testing.T) {
 			t.Run(test.scenario+"/"+store, func(t *testing.T) {
 				app, err := boot(t, func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 					return newClient(t, append(with, laraveltest.Env(map[string]string{"WORKFLOW_STORE": store}))...)
-				})
+				}, workflows.recoverer)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -546,7 +549,7 @@ func TestResumeWithoutAnAnswer(t *testing.T) {
 		{"approval, then charge", func(app *App) { app.Resume(workflow.Token[any]("approval"), any(make(chan int))) }, "approval"},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
-			app, err := boot(t, newClient)
+			app, err := boot(t, newClient, workflows.recoverer)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -576,7 +579,7 @@ func TestStepsWithoutWork(t *testing.T) {
 			t.Run(test.scenario+"/"+store, func(t *testing.T) {
 				app, err := boot(t, func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 					return newClient(t, append(with, laraveltest.Env(map[string]string{"WORKFLOW_STORE": store}))...)
-				})
+				}, workflows.recoverer)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -626,7 +629,7 @@ func TestDriveExplainsWhyItCantFinish(t *testing.T) {
 		{"never ends", "", "still running"},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
-			app, err := boot(t, newClient)
+			app, err := boot(t, newClient, workflows.recoverer)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -638,7 +641,7 @@ func TestDriveExplainsWhyItCantFinish(t *testing.T) {
 }
 
 func TestDriveRefusesAWorkflowTheAppDoesntKnow(t *testing.T) {
-	app, err := boot(t, newClient)
+	app, err := boot(t, newClient, workflows.recoverer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,14 +654,14 @@ func TestBootNeedsACleanDatabase(t *testing.T) {
 	keepsRows := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		return laraveltest.New(t, options(), append(with, onSQLite)...)
 	}
-	if _, err := boot(t, keepsRows); err == nil || !strings.Contains(err.Error(), "RefreshDatabase") {
+	if _, err := boot(t, keepsRows, workflows.recoverer); err == nil || !strings.Contains(err.Error(), "RefreshDatabase") {
 		t.Errorf("got the error %v, want one that names RefreshDatabase", err)
 	}
 }
 
 func TestBootNeedsItsOptions(t *testing.T) {
 	dropsOptions := func(t testing.TB, _ ...laraveltest.Option) *laraveltest.Client { return newClient(t) }
-	if _, err := boot(t, dropsOptions); err == nil || !strings.Contains(err.Error(), "options") {
+	if _, err := boot(t, dropsOptions, workflows.recoverer); err == nil || !strings.Contains(err.Error(), "options") {
 		t.Errorf("got the error %v, want one about the options", err)
 	}
 }
@@ -691,7 +694,7 @@ func TestCrashKeepsTheApplicationsClient(t *testing.T) {
 // TestReadsGetNoTurn checks that the response to a read isn't taken for the
 // response to the request before it.
 func TestReadsGetNoTurn(t *testing.T) {
-	app, err := boot(t, newClient)
+	app, err := boot(t, newClient, workflows.recoverer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -738,7 +741,7 @@ func TestAdvice(t *testing.T) {
   Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header.
   Email: render it, set its ID to workflow.CurrentStep(ctx).Key and send it with SendEmail. That only helps if your email provider honours the ID, as Resend does. Otherwise accept the repeat with app.Allow.
   Row: insert it only if it isn't there yet, with workflow.CurrentStep(ctx).Key in a unique column.`
-	if got := effects.Describe(`the step "pay"`, repeats, advice); got != want {
+	if got := effects.Describe(`the step "pay"`, repeats, advice(workflows.key)); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

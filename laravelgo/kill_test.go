@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/httpclient"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/queue"
 	"go.laravel.com/workflow"
 )
 
@@ -47,19 +49,66 @@ func (s killStore) Record(ctx context.Context, id workflow.RunID, lease workflow
 	return s.Store.Record(ctx, id, lease, entry)
 }
 
+// killDriver is Laravel's database queue, but kills its own process where a
+// delivery only pretends to.
+type killDriver struct {
+	*queue.DatabaseDriver
+	kill bool
+}
+
+type killReserved struct{ queue.Reserved }
+
+func (killReserved) Delete(context.Context) (bool, error) {
+	killProcess()
+	return false, nil
+}
+
+func (d killDriver) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
+	job, err := d.DatabaseDriver.Reserve(ctx, queues)
+	if d.kill && job != nil {
+		job = killReserved{job}
+	}
+
+	return job, err
+}
+
+// work runs the next job on the queue.
+func work(client *laraveltest.Client) error {
+	ctx := client.Context()
+	worker, err := queue.From(ctx).Worker("jobs")
+	if err != nil {
+		return err
+	}
+	job, err := worker.Reserve(ctx, []string{"default"})
+	if err != nil || job == nil {
+		return errors.Join(errors.New("there is no job"), err)
+	}
+	_, err = worker.Process(ctx, job)
+
+	return err
+}
+
 // TestKilledWorker checks that the simulated crash is honest: a worker that
 // is really killed repeats the same requests.
 func TestKilledWorker(t *testing.T) {
 	for _, test := range []struct {
 		scenario, kill string
-		want           int
+		// requests is how many arrive, and charges how many of them have
+		// a key of their own.
+		requests, charges int
 	}{
-		{"no key", "after the step", 2},
-		{"stable key", "after the step", 1},
-		{"guarded", "after the response", 2},
-		{"guarded, with a key", "after the response", 1},
-		{"guarded in a transaction", "after the response", 2},
-		{"guarded in a transaction, with a key", "after the response", 1},
+		{"no key", "after the step", 2, 2},
+		{"stable key", "after the step", 2, 1},
+		{"guarded", "after the response", 2, 2},
+		{"guarded, with a key", "after the response", 2, 1},
+		{"guarded in a transaction", "after the response", 2, 2},
+		{"guarded in a transaction, with a key", "after the response", 2, 1},
+		{"job: no key", "after the job", 2, 2},
+		{"job: stable key", "after the job", 2, 1},
+		{"job: one try", "after the job", 1, 1},
+		{"job: guarded", "after the response", 2, 2},
+		{"job: guarded, with a key", "after the response", 2, 1},
+		{"job: guarded in a transaction", "after the response", 2, 2},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
 			t.Parallel()
@@ -96,8 +145,8 @@ func TestKilledWorker(t *testing.T) {
 
 			mu.Lock()
 			defer mu.Unlock()
-			if requests != 2 || len(charges) != test.want {
-				t.Errorf("got %d requests and %d charges, want 2 and %d", requests, len(charges), test.want)
+			if requests != test.requests || len(charges) != test.charges {
+				t.Errorf("got %d requests and %d charges, want %d and %d", requests, len(charges), test.requests, test.charges)
 			}
 		})
 	}
@@ -110,6 +159,7 @@ func TestWorkerProcess(t *testing.T) {
 		t.Skip("only runs as a child of TestKilledWorker")
 	}
 	kill := os.Getenv("ONCEPROOF_KILL") != ""
+	name, isJob := strings.CutPrefix(os.Getenv("ONCEPROOF_SCENARIO"), "job: ")
 
 	url := "sqlite://" + file
 	conn, err := db.Open(db.Config{URL: url}, sqlite.Driver)
@@ -126,7 +176,8 @@ func TestWorkerProcess(t *testing.T) {
 			}
 		})
 	}
-	client := laraveltest.New(t, withStore, laraveltest.Env(map[string]string{"DATABASE_URL": url}))
+	withStore.QueueConnections = map[string]queue.Connection{"jobs": {Driver: killDriver{queue.NewDatabaseDriver(conn, "jobs"), os.Getenv("ONCEPROOF_KILL") == "after the job"}}}
+	client := laraveltest.New(t, withStore, laraveltest.Env(map[string]string{"DATABASE_URL": url, "QUEUE_CONNECTION": "jobs"}))
 	ctx := client.Context()
 	workflows := workflow.From(ctx)
 
@@ -136,13 +187,26 @@ func TestWorkerProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		id, err := workflows.Save(ctx, scenario{Name: os.Getenv("ONCEPROOF_SCENARIO")})
+		if isJob {
+			if _, err := queue.Dispatch(ctx, task{Name: name}); err != nil {
+				t.Fatal(err)
+			}
+			t.Fatalf("the worker survived: %v", work(client))
+		}
+		id, err := workflows.Save(ctx, scenario{Name: name})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Fatalf("the worker survived: %v", workflows.Advance(ctx, id, nil))
 	}
 
+	if isJob {
+		// The dead worker's reservation has to lapse first.
+		if err := work(client.Travel(2 * queue.Lease)); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	runs, err := workflow.Runs(ctx, workflow.Filter{})
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("got %d runs and the error %v, want 1 run", len(runs), err)

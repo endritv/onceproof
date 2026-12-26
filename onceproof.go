@@ -12,9 +12,7 @@ package onceproof
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"testing"
 
 	"github.com/endritv/onceproof/internal/crash"
@@ -104,12 +102,7 @@ func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Con
 		run.worker.Start(at.Turns)
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
 
-		result := crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}
-		if !slices.ContainsFunc(slices.Collect(maps.Values(did)), func(count int) bool { return count > 0 }) {
-			result.Unseen = result.Work
-		}
-
-		return result, err
+		return crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
 	}, report)
 }
 
