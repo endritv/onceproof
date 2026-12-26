@@ -8,7 +8,7 @@ replace (
 )
 
 require (
-	github.com/endritv/onceproof v0.1.0
+	github.com/endritv/onceproof v0.1.1-0.20261226214511-bd5b8b15d1c5
 	github.com/endritv/onceproof/laravelgo v0.0.0-00010101000000-000000000000
 	go.laravel.com v0.5.0
 )
