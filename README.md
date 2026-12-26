@@ -8,7 +8,7 @@ Crash it in a test, not in production.
 
 Your worker charges a card, then dies before it can save that. The queue runs
 the job again and the customer pays twice. onceproof makes that crash happen in
-a Go test, and the test fails if anything happened twice.
+a Go test. It flags work it observes more often on retry than in a normal run.
 
 It works with any Go function, and with workflows and queued jobs in
 [Laravel Go](https://go.laravel.com).
@@ -64,8 +64,25 @@ func TestCheckoutSurvivesACrash(t *testing.T) {
 }
 ```
 
-For a queued job, use `laravelgo.Job` and return the job. If the workflow waits
-for an approval, answer it with `app.Resume(token, value)`.
+For a queued job, use `laravelgo.Job` and return the job. Give it more than
+one try so Laravel can retry it. The [job example](examples/job/charge.go)
+uses `string(queue.AttemptOf(ctx).ID())` as the key for a single charge. A
+separate dispatch gets its own ID. To deduplicate across dispatches, use a
+stable business identifier instead.
+
+If the workflow waits for an approval, answer it with `app.Resume(token, value)`.
+
+From a checkout, run the [handler](examples/handler), [workflow](examples/fixed)
+and [job](examples/job) with the fake payment service.
+
+```bash
+cd examples
+go test -v ./handler ./fixed ./job
+go test -v ./broken  # intentionally fails for the charge and receipt
+```
+
+Run the parent test when rerunning a failure. A subtest filter that omits
+the normal run or an earlier required response can cause a `SKIP`.
 
 ## Read the report
 
@@ -90,7 +107,39 @@ Two more things you can do in the setup function:
 - `app.Allow("POST https://hooks.slack.com/services")` accepts a repeat that you
   know is harmless.
 
-Both also work on `run` in plain Go tests.
+Both also work on `run` in plain Go tests. Give custom counters distinct
+names so they cannot mask automatic effects.
+
+## Check provider behavior and final state
+
+The following options are available in this checkout after v0.1.0. In
+setup, call them on `run` for Go functions or `app` for Laravel.
+
+```go
+run.CheckKeys()
+run.IgnoreKeys("legacy.pay.test")
+run.Check("invoice settled", func() error {
+    if !invoice.Paid {
+        return errors.New("payment returned but the invoice is still open")
+    }
+    return nil
+})
+```
+
+- `CheckKeys` fails on different request body bytes for the same method,
+  target and key within a run. Even JSON formatting changes count.
+- `IgnoreKeys` models a service that ignores the header. Supply the exact
+  host including any port. This takes precedence over `CheckKeys` on that host.
+- `Check` evaluates a read-only assertion after the baseline and each successful
+  replay. Read the current database row inside the callback to verify updates.
+  For example, check that a debit left a balance of 90 even when a worker died
+  after a successful payment response and before saving confirmation.
+
+For simultaneous deliveries of a Go handler, pass the same setup function
+to `onceproof.Concurrent(t, setup)`. This compares one delivery with two
+goroutines released together. Both share a handler, so use concurrency-safe
+state and fakes. Run with `go test -race`. This mode does not inject crashes
+or explore every possible ordering.
 
 ## How it works
 
@@ -100,8 +149,11 @@ After every crash it starts the work again, as a real queue would, and compares
 the result with the normal run.
 
 It compares HTTP requests that change something. For Laravel it also compares
-emails and new database rows. Requests with the same idempotency key count
-once.
+emails and new database rows. A single nonblank `Idempotency-Key` counts
+once for the same method and target, including the query. URL fragments
+stay on the client. Unkeyed PUT and DELETE requests with the same target
+and body count once. Verbose output shows HTTP write attempts and counted
+effects when they differ. Fakes still receive every attempt.
 
 The crash is simulated, so the test suite also kills real worker processes with
 `SIGKILL` and checks that both give the same result.
@@ -110,14 +162,17 @@ The crash is simulated, so the test suite also kills real worker processes with
 
 - Calls that don't go through `run.Client` or Laravel's HTTP client, unless you
   add them with `Count`
-- Database rows that changed but weren't added
+- Database updates or missing writes unless checked with `Check`
 - A crash between two database writes
 - A crash after a request sent from a goroutine your code started itself. The
   test shows this as `SKIP`.
 - The timeout of a workflow that waits, because every wait needs an answer
 - Code that your test doesn't reach
 
-An idempotency key only helps if the service you call supports it.
+An idempotency key only helps if the service honors it for the full retry
+window. The fakes cannot verify a provider's retention policy or replay the
+provider's original response. Use separate keys for separate operations.
+See [the regression plan](plan.md) for reproducible v0.1.0 edge cases.
 
 ## Status
 

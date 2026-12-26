@@ -4,8 +4,8 @@
 
 The baseline used the published v0.1.0 modules in a separate Go 1.27.5
 consumer with `GOWORK=off`, no replacements and `go.laravel.com v0.5.0`.
-The starting commit is `74986c5`. All requests used the library fakes. The queue and workflow used
-SQLite in memory. The network syscall trace for the test binary was empty.
+The starting commit is `74986c5`. All consumer requests used the library
+fakes. The queue and workflow used SQLite in memory. The network syscall trace for the test binary was empty.
 
 | Case | v0.1.0 observation | Expected after the change |
 | --- | --- | --- |
@@ -100,3 +100,32 @@ the existing default and make stricter checks opt-in.
 Provider-specific key expiration and adapters for gRPC or a particular SDK
 need concrete service contracts and demand. In the meantime use Count for
 external effects and Check for application invariants.
+
+## Validation results
+
+Linux amd64, Go 1.27.5 and SQLite were used for the 19 consumer checks.
+All observations matched the expected outcomes for both versions. The branch corrected six false-negative cases and six
+false-positive cases. The remaining observations were six controls and the
+filtered-run panic, now a skip. Case counts include the same bug exercised through multiple adapters.
+
+Race tests covered 91.8% of core statements and 87.8% of adapter statements.
+The safe examples passed under the race detector. The broken checkout exposed
+both duplicate effects. Formatting, vet, module tidiness and golangci-lint
+v2.14.0 passed. The release script also passed locally against v0.1.0.
+GitHub-hosted execution, macOS, MySQL and PostgreSQL remain unverified here.
+
+To exercise the extra checks and the release script, run the following
+commands from the repository root.
+
+```bash
+go test -race -count=1 ./...
+(cd laravelgo && go test -race -count=1 ./...)
+(cd examples && go test -race -count=1 ./handler ./fixed ./job)
+bash examples/check-release.sh v0.1.0
+```
+
+The queue stack filter matches Laravel Go v0.5.0's simulated retry warning.
+A changed warning format may restore the verbose stack. A regression test
+checks this behavior. Concurrent releases two handlers together and cannot
+guarantee a specific schedule. A lost response is modeled by stopping the
+worker before it acts on the response. The test never opens a payment socket.
