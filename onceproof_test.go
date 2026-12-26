@@ -211,6 +211,10 @@ func TestFuncFailsTheTest(t *testing.T) {
 				return err
 			}
 		},
+		"count conflict": func(run *Run) func(context.Context) error {
+			run.Count("POST "+charges, func() int { return 0 })
+			return guarded("")(nil, run)
+		},
 		"always fails": func(*Run) func(context.Context) error {
 			return func(context.Context) error { return errors.New("card declined") }
 		},
@@ -296,8 +300,9 @@ func TestFuncFailsTheTest(t *testing.T) {
 			"Request: send an Idempotency-Key header",
 			"onceproof_test.go:",
 		},
-		"always fails": {"--- FAIL: TestFuncFailsTheTest/normal_run", "fails without a crash", "card declined"},
-		"fails again":  {"--- FAIL: TestFuncFailsTheTest/crash_after_the_function", "fails when it runs again", "duplicate order"},
+		"count conflict": {"--- FAIL: TestFuncFailsTheTest/normal_run", `Count("POST https://pay.test/charges") would hide`},
+		"always fails":   {"--- FAIL: TestFuncFailsTheTest/normal_run", "fails without a crash", "card declined"},
+		"fails again":    {"--- FAIL: TestFuncFailsTheTest/crash_after_the_function", "fails when it runs again", "duplicate order"},
 		"guarded": {
 			"--- FAIL: TestFuncFailsTheTest/crash_after_response_1",
 			"onceproof: a crash after the response to POST https://pay.test/charges repeats work",

@@ -27,7 +27,28 @@ type Request struct {
 
 // Changes reports whether the request can change something on the server.
 func (r Request) Changes() bool {
-	return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+	// An empty method means GET to net/http.
+	return r.Method != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+}
+
+// key reads the field as a server would, even when the client filled the
+// header map directly. Multiple values don't establish a single usable key.
+func (r Request) key() string {
+	var key string
+	for name, values := range r.Header {
+		if !strings.EqualFold(name, "Idempotency-Key") || len(values) == 0 {
+			continue
+		}
+		if len(values) != 1 || key != "" {
+			return ""
+		}
+		key = strings.Trim(values[0], " \t")
+		if key == "" {
+			return ""
+		}
+	}
+
+	return key
 }
 
 // Name returns what a report calls the request.
@@ -66,7 +87,7 @@ func During(count func() (map[string]int, error), run func() error) (map[string]
 // Compare returns the work that crashed did more often than normal and that
 // isn't allowed, in the order of its names.
 func Compare(normal, crashed map[string]int, allowed map[string]bool) []Repeat {
-	normal, crashed = joinChangedURLs(normal, crashed), joinChangedURLs(crashed, normal)
+	normal, crashed = joinChangedURLs(normal, crashed, allowed), joinChangedURLs(crashed, normal, allowed)
 
 	var repeats []Repeat
 	for _, effect := range slices.Sorted(maps.Keys(crashed)) {
@@ -81,9 +102,14 @@ func Compare(normal, crashed map[string]int, allowed map[string]bool) []Repeat {
 // joinChangedURLs returns counts with the requests that other lacks counted
 // together for each host. Seeded data differs between runs, so an address with
 // a seeded slug or email is a new one in every run.
-func joinChangedURLs(counts, other map[string]int) map[string]int {
+func joinChangedURLs(counts, other map[string]int, allowed map[string]bool) map[string]int {
 	joined := map[string]int{}
 	for effect, count := range counts {
+		// A retry-only webhook has no counterpart. Honor its exact name
+		// before it could be grouped with other paths on the same host.
+		if allowed[effect] {
+			continue
+		}
 		if _, ok := other[effect]; !ok {
 			if scheme := strings.Index(effect, RequestMark); scheme >= 0 {
 				host, _, _ := strings.Cut(effect[scheme+len(RequestMark):], "/")
@@ -99,25 +125,25 @@ func joinChangedURLs(counts, other map[string]int) map[string]int {
 // CountRequests counts the requests that change something, as a server that
 // honours idempotency keys would act on them.
 func CountRequests(sent []Request) map[string]int {
-	counts, seen := map[string]int{}, map[string]bool{}
+	type identity struct{ method, target, key, body string }
+	counts, seen := map[string]int{}, map[identity]bool{}
 	for _, request := range sent {
 		if !request.Changes() {
 			continue
 		}
-		identity := ""
-		if request.Method == http.MethodPut || request.Method == http.MethodDelete {
-			// Sending the same one again changes nothing.
-			identity = request.URL + "\n" + string(request.Body)
-		}
-		if key := request.Header.Get("Idempotency-Key"); key != "" {
-			identity = request.URL + "\n" + key
-		}
-		if identity != "" {
-			identity = request.Method + " " + identity
-			if seen[identity] {
+		key := request.key()
+		if key != "" || request.Method == http.MethodPut || request.Method == http.MethodDelete {
+			// Fragments never reach the server. Keep the full path and query.
+			target, _, _ := strings.Cut(request.URL, "#")
+			id := identity{method: request.Method, target: target, key: key}
+			if key == "" {
+				// Repeating an unkeyed PUT or DELETE with the same body is safe.
+				id.body = string(request.Body)
+			}
+			if seen[id] {
 				continue
 			}
-			seen[identity] = true
+			seen[id] = true
 		}
 		counts[request.Name()]++
 	}

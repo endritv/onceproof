@@ -30,6 +30,7 @@ type Run struct {
 	Responses *http.ServeMux
 
 	requests *recorder
+	httpLog  effects.RequestLog
 	worker   *crash.Worker
 	counts   map[string]func() int
 	allowed  map[string]bool
@@ -37,7 +38,7 @@ type Run struct {
 
 // Count checks something that Client doesn't see, such as rows in a database.
 // count returns how often it has happened so far in this run, and name is what
-// the report calls it:
+// the report calls it. Use a name distinct from automatic effects.
 //
 //	run.Count("text message", func() int { return len(texts.Sent) })
 func (r *Run) Count(name string, count func() int) {
@@ -101,6 +102,9 @@ func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Con
 		run, function := prepare(t, setup)
 		run.worker.Start(at.Turns)
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
+		if err == nil {
+			run.httpLog.Log(t)
+		}
 
 		return crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
 	}, report)
@@ -161,10 +165,7 @@ func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 
 // countEffects returns how often each effect has happened so far.
 func (r *Run) countEffects() (map[string]int, error) {
-	counts := effects.CountRequests(r.requests.all())
-	for name, count := range r.counts {
-		counts[name] = count()
-	}
+	counts := r.httpLog.Count(r.requests.all())
 
-	return counts, nil
+	return counts, effects.AddCounts(counts, r.counts)
 }

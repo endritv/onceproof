@@ -48,6 +48,9 @@ func TestCompare(t *testing.T) {
 		{"less after a crash", map[string]int{"text": 2}, map[string]int{"text": 1}, nil, nil},
 		{"in the order of their names", map[string]int{"a": 1}, map[string]int{"c": 1, "a": 2, "b": 1}, nil, []Repeat{{"a", 1, 2}, {"b", 0, 1}, {"c", 0, 1}}},
 		{"allowed", map[string]int{"a": 1, "b": 1}, map[string]int{"a": 2, "b": 2}, map[string]bool{"a": true}, []Repeat{{"b", 1, 2}}},
+		{"allowed only on retry", nil, map[string]int{"POST https://hooks.test/retried": 1}, map[string]bool{"POST https://hooks.test/retried": true}, nil},
+		{"another path on the same host", nil, map[string]int{"POST https://hooks.test/retried": 1, "POST https://hooks.test/charge": 1}, map[string]bool{"POST https://hooks.test/retried": true}, []Repeat{{"POST https://hooks.test/...", 0, 1}}},
+		{"a grouped address is allowed", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 2}, map[string]bool{"POST https://blog.test/...": true}, nil},
 		{"an address that changes", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 1}, nil, nil},
 		{"an address that changes and repeats", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 2}, nil, []Repeat{{"POST https://blog.test/...", 1, 2}}},
 	} {

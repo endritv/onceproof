@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/endritv/onceproof/internal/crash"
@@ -44,6 +45,19 @@ func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 
 	// A handler expects the request as a server receives it.
 	received := request.Clone(request.Context())
+	if received.Method == "" {
+		received.Method = http.MethodGet
+	}
+	received.URL.Fragment, received.URL.RawFragment = "", ""
+	for name, values := range received.Header {
+		for i, v := range values {
+			values[i] = strings.Trim(v, " \t")
+		}
+		if canonical := http.CanonicalHeaderKey(name); name != canonical {
+			received.Header[canonical] = append(received.Header[canonical], values...)
+			delete(received.Header, name)
+		}
+	}
 	received.Body = io.NopCloser(bytes.NewReader(body))
 	received.RequestURI = request.URL.RequestURI()
 	if received.Host == "" {
