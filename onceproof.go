@@ -29,12 +29,22 @@ type Run struct {
 	// pattern gets an empty 200 OK.
 	Responses *http.ServeMux
 
+	checks   effects.Checks
 	requests *recorder
 	httpLog  effects.RequestLog
 	worker   *crash.Worker
 	counts   map[string]func() int
 	allowed  map[string]bool
 }
+
+// Check registers a read-only assertion in setup. It runs after the normal
+// delivery and after each successful replay, before the test cleans up. For
+// Concurrent it runs once after both handlers have returned in the paired run.
+func (r *Run) Check(name string, check func() error) {
+	r.checks.Add(name, check)
+}
+
+func (r *Run) checkState() error { return r.checks.Verify() }
 
 // Count checks something that Client doesn't see, such as rows in a database.
 // count returns how often it has happened so far in this run, and name is what
@@ -44,6 +54,17 @@ type Run struct {
 func (r *Run) Count(name string, count func() int) {
 	r.counts[name] = count
 }
+
+// CheckKeys fails the test if writes with the same method, target and
+// Idempotency-Key have different bodies in one run. It compares bytes, so
+// even a change in JSON whitespace counts. Call it in setup.
+func (r *Run) CheckKeys() { r.httpLog.CheckKeys() }
+
+// IgnoreKeys models a provider that ignores Idempotency-Key. Call it in
+// setup with a URL host such as "pay.test" or "pay.test:8443". The host
+// must match exactly including any port, ignoring case. CheckKeys skips
+// this host. Identical PUT and DELETE requests still count once.
+func (r *Run) IgnoreKeys(host string) { r.httpLog.IgnoreKeys(host) }
 
 // Allow accepts that a crash repeats effect, because that's known to be safe.
 // Copy effect from the report, without its counts:
@@ -104,6 +125,9 @@ func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Con
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
 		if err == nil {
 			run.httpLog.Log(t)
+			if err := run.checkState(); err != nil {
+				t.Errorf("onceproof: %v", err)
+			}
 		}
 
 		return crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
@@ -165,7 +189,10 @@ func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 
 // countEffects returns how often each effect has happened so far.
 func (r *Run) countEffects() (map[string]int, error) {
-	counts := r.httpLog.Count(r.requests.all())
+	counts, err := r.httpLog.Count(r.requests.all())
+	if err != nil {
+		return nil, err
+	}
 
 	return counts, effects.AddCounts(counts, r.counts)
 }

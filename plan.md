@@ -74,9 +74,29 @@ commit so installing the adapter alone works from the review branch. When
 releasing, tag the core first and update the adapter's core requirement to
 that release before tagging the adapter.
 
-## Follow-up experiments
+## Additional checks for application contracts
 
-Measure concurrent delivery with an explicit scheduler, track database updates
-with application-specific counters, and explore provider-specific key scope
-and expiration. These need separate contracts. The current model compares
-observable effects of a single replay and assumes the provider honors keys.
+Three further experiments passed on v0.1.0 despite a changed payload, two
+writes to a fake provider that ignored the key, and a balance falling from
+100 to 80 instead of 90. These illustrate the default model's limits. Keep
+the existing default and make stricter checks opt-in.
+
+- Add `CheckKeys()` to Run and App. Reject a different byte sequence for the
+  same method, target and key within one run. Do not print the key or bodies.
+  `IgnoreKeys(host)` models a provider that ignores keys. Test both APIs with
+  changed and identical payloads, and verify that another host is unaffected.
+- Add `Check(name, func() error)` to both adapters. Run assertions after the
+  normal run and each successful replay. Check an account update and a partial
+  write, including after the worker misses a successful response.
+- Add `onceproof.Concurrent` for a handler with shared, thread-safe state.
+  Compare two simultaneous deliveries with a single delivery. Test a duplicate,
+  a guarded write and a stable key under the race detector. Leave database
+  concurrency to isolated multi-connection integration tests.
+- On an adapter release tag, run a clean consumer against both matching
+  published modules. Verify the two versions, the safe handler, workflow and
+  job, and the failing checkout. A checkout with local replacements should
+  never count as a successful release check.
+
+Provider-specific key expiration and adapters for gRPC or a particular SDK
+need concrete service contracts and demand. In the meantime use Count for
+external effects and Check for application invariants.

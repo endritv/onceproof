@@ -3,6 +3,7 @@
 package effects
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"net/http"
@@ -125,13 +126,27 @@ func joinChangedURLs(counts, other map[string]int, allowed map[string]bool) map[
 // CountRequests counts the requests that change something, as a server that
 // honours idempotency keys would act on them.
 func CountRequests(sent []Request) map[string]int {
+	counts, _, _ := new(RequestLog).tally(sent)
+	return counts
+}
+
+// tally scopes a key to the full target and method. Keep the body of the
+// first write so strict checks can compare subsequent writes byte for byte.
+func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 	type identity struct{ method, target, key, body string }
-	counts, seen := map[string]int{}, map[identity]bool{}
+	counts, seen := map[string]int{}, map[identity][]byte{}
+	var current totals
 	for _, request := range sent {
 		if !request.Changes() {
 			continue
 		}
+		current.attempts++
 		key := request.key()
+		if key != "" && len(l.ignored) != 0 {
+			if u, err := url.Parse(request.URL); err == nil && l.ignored[strings.ToLower(u.Host)] {
+				key = ""
+			}
+		}
 		if key != "" || request.Method == http.MethodPut || request.Method == http.MethodDelete {
 			// Fragments never reach the server. Keep the full path and query.
 			target, _, _ := strings.Cut(request.URL, "#")
@@ -140,15 +155,20 @@ func CountRequests(sent []Request) map[string]int {
 				// Repeating an unkeyed PUT or DELETE with the same body is safe.
 				id.body = string(request.Body)
 			}
-			if seen[id] {
+			if first, ok := seen[id]; ok {
+				if l.checkKeys && key != "" && !bytes.Equal(first, request.Body) {
+					path, _, _ := strings.Cut(target, "?")
+					return nil, totals{}, fmt.Errorf("%s %s reused an Idempotency-Key with a different request body", request.Method, address(path))
+				}
 				continue
 			}
-			seen[id] = true
+			seen[id] = request.Body
 		}
 		counts[request.Name()]++
+		current.effects++
 	}
 
-	return counts
+	return counts, current, nil
 }
 
 // generatedID matches a path segment that is a number, a UUID or a ULID.

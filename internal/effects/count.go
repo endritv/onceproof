@@ -2,6 +2,7 @@ package effects
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -20,30 +21,37 @@ func AddCounts(counts map[string]int, custom map[string]func() int) error {
 // RequestLog compares the HTTP totals before and after a run. Workflows may
 // take extra snapshots between steps. Only the first and last matter here.
 type RequestLog struct {
+	checkKeys     bool
+	ignored       map[string]bool
 	started       bool
 	before, after totals
 }
 
 type totals struct{ attempts, effects int }
 
-// Count returns the effects so far and saves the totals for Log.
-func (l *RequestLog) Count(sent []Request) map[string]int {
-	counts := CountRequests(sent)
-	var current totals
-	for _, req := range sent {
-		if req.Changes() {
-			current.attempts++
-		}
+// CheckKeys requires a stable payload when a write reuses a key.
+func (l *RequestLog) CheckKeys() { l.checkKeys = true }
+
+// IgnoreKeys makes writes to host count as if they had no key.
+func (l *RequestLog) IgnoreKeys(host string) {
+	if l.ignored == nil {
+		l.ignored = map[string]bool{}
 	}
-	for _, count := range counts {
-		current.effects += count
+	l.ignored[strings.ToLower(host)] = true
+}
+
+// Count returns the effects so far and saves the totals for Log.
+func (l *RequestLog) Count(sent []Request) (map[string]int, error) {
+	counts, current, err := l.tally(sent)
+	if err != nil {
+		return nil, err
 	}
 	if !l.started {
 		l.started, l.before = true, current
 	}
 	l.after = current
 
-	return counts
+	return counts, nil
 }
 
 // Log shows when onceproof counted fewer effects than requests. Never log
