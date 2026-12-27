@@ -31,35 +31,52 @@ The [fixed checkout](examples/fixed/checkout.go) reuses each step's key on
 retry. The fakes still receive every attempt. onceproof counts one effect
 per key, assuming the providers honor those keys.
 
-For coding agents, review the [onceproof skill](skills/onceproof/SKILL.md).
-To install it from the default branch, run the [Skills CLI](https://skills.sh/docs)
-in your own project.
+## Use onceproof with Codex or Claude Code
+
+Use the [onceproof skill](skills/onceproof/SKILL.md) when a Go handler,
+Laravel Go job or workflow might repeat a write or lose work after a crash.
+It walks the agent through a failing test and a safe control with fake
+providers. The skill and the Go library are separate installs.
+
+In your project, use the [Skills CLI](https://skills.sh/docs) to choose an agent.
 
 ```bash
 npx skills add endritv/onceproof --skill onceproof
 ```
 
-Try asking “Use onceproof to test my Go handler for a duplicate charge if
-the worker crashes after the HTTP response. Use a fake provider.”
+Or target a specific agent with one of these commands.
+
+```bash
+npx skills add endritv/onceproof --skill onceproof --project --agent codex
+npx skills add endritv/onceproof --skill onceproof --project --agent claude-code
+```
+
+Start a session in the project and try one of these prompts.
+
+- **Codex** — `$onceproof Test my Go handler for a duplicate charge after a crash. Use a fake provider and show the failure before the fix.`
+- **Claude Code** — `/onceproof Test my Laravel Go job for a missing receipt after redelivery. Check the saved order as well as the HTTP calls.`
+
+In strict mode, declare `TrustKeys` only when the provider honors the key
+for the entire retry window. Use `IgnoreKeys` to test what happens if it
+ignores the key. A passing fake cannot verify that guarantee.
 
 ## Install
 
-For plain Go:
+For plain Go, install the core module with Go 1.25 or newer.
 
 ```bash
-go get github.com/endritv/onceproof
+go get github.com/endritv/onceproof@v0.2.1
 ```
 
-For Laravel Go:
+For Laravel Go, install the adapter with Go 1.27 or newer.
 
 ```bash
-go get github.com/endritv/onceproof/laravelgo
+go get github.com/endritv/onceproof/laravelgo@v0.2.0
 ```
 
-Both published v0.2.0 modules require Go 1.27 or newer. In this checkout,
-the plain Go module builds and runs its tests on Go 1.25 and newer.
-The Laravel Go adapter and the `examples` module still require Go 1.27
-because Laravel Go v0.5.0 requires it.
+The adapter selects core v0.2.0 in a new module. You can also run the
+plain Go install command to upgrade core to v0.2.1. The adapter and the
+`examples` module still need Go 1.27 because they use Laravel Go v0.5.0.
 
 For security updates, use the latest patch of a
 [supported Go release](https://go.dev/doc/devel/release#policy). Go 1.25
