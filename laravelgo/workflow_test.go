@@ -374,6 +374,10 @@ func options() laravel.Options {
 				_, payments := db.Exec(ctx, "create table payments (note varchar(100))")
 				return errors.Join(once, payments)
 			}},
+			{Name: "create_balances", Run: func(ctx context.Context) error {
+				_, err := db.Exec(ctx, "create table balances (amount integer not null)")
+				return err
+			}},
 			{Name: "create_workflow_tables", Run: workflow.CreateTables},
 			{Name: "create_queue_tables", Run: queue.CreateTables},
 		},
