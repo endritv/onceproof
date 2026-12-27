@@ -13,6 +13,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: "off"
     defaults:
       run:
         working-directory: laravelgo
@@ -23,7 +27,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            laravelgo/go.mod
+            laravelgo/go.sum
+            .github/workflows/latest-laravel.yml
       - run: go get -t go.laravel.com@latest && go mod tidy
       - run: go list -m go.laravel.com
       - run: go test -race -count=1 ./...

@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Test the selected compiler and each module's declared dependencies.
+env:
+  GOTOOLCHAIN: local
+  GOWORK: "off"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -16,9 +21,7 @@ jobs:
   test:
     name: ${{ matrix.module }} on ${{ matrix.os }}, Go ${{ matrix.go }}
     runs-on: ${{ matrix.os }}
-    env:
-      # An automatic upgrade would hide a regression in the minimum Go version.
-      GOTOOLCHAIN: local
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -39,17 +42,28 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
-          cache-dependency-path: "**/go.sum"
+          # A cache saved by the standard-library-only core lacks Laravel dependencies.
+          cache-dependency-path: |
+            ${{ matrix.module }}/go.mod
+            ${{ matrix.module }}/go.sum
       - name: Test
         run: |
           go version
           go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
       - name: Coverage is at least 85%
-        run: go tool cover -func=cover.out | awk '/^total:/ { print; exit ($3 + 0 < 85) }'
+        shell: bash
+        run: |
+          go tool cover -func=cover.out | awk '
+            /^total:/ { print; totals++; percent = $3 }
+            END {
+              if (totals != 1 || percent !~ /^[0-9]+[.][0-9]+%$/) exit 1
+              if (percent + 0 < 85 || percent + 0 > 100) exit 1
+            }'
 
   databases:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +100,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            laravelgo/go.mod
+            laravelgo/go.sum
       - name: Test
         working-directory: laravelgo
         env:
@@ -95,6 +111,7 @@ jobs:
 
   examples:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: examples
@@ -105,7 +122,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: "**/go.sum"
+          cache-dependency-path: |
+            examples/go.mod
+            examples/go.sum
       - name: The safe examples pass
         run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state
       - name: The broken checkout fails for the right reason
@@ -118,6 +137,7 @@ jobs:
   lint:
     name: lint ${{ matrix.module }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -132,9 +152,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-          cache-dependency-path: "**/go.sum"
+          # Separate vet and tool builds from race builds. Tool versions live here.
+          cache-dependency-path: |
+            ${{ matrix.module }}/go.mod
+            ${{ matrix.module }}/go.sum
+            .github/workflows/tests.yml
       - name: Formatting
-        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            echo "$unformatted"
+            exit 1
+          fi
       - run: go mod tidy -diff
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
