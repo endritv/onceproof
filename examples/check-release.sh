@@ -49,15 +49,11 @@ if grep -E '^[[:space:]]*replace\b' go.mod; then exit 1; fi
 check_version "$core" "$version"
 check_version "$core/laravelgo" "$adapter"
 
-# Build separately so a compile error can never count as a detected duplicate.
-export GOPROXY=off
-for package in handler fixed job broken; do
-  go test -mod=readonly -c -o "$package.test" "./$package"
-  rc=0
+check_replay() {
+  local package=$1 trace=$2 rc=0
   strace -f -qq -e trace=network -e signal=none -e inject=socket:error=EPERM \
-    -o net.log "./$package.test" -test.v -test.timeout=60s >test.log 2>&1 || rc=$?
-  cat test.log
-  [[ ! -s net.log ]] || { cat net.log; exit 1; }
+    -o "$trace" "./$package.test" -test.v -test.timeout=60s >test.log 2>&1 || rc=$?
+  cat test.log "$trace"
   if grep -Eq 'SKIP|panic:|fatal error:' test.log; then exit 1; fi
   if [[ $package == broken ]]; then
     [[ $rc == 1 ]]
@@ -69,5 +65,23 @@ for package in handler fixed job broken; do
     grep -Eq '^--- PASS: Test(Charge|Checkout)SurvivesACrash ' test.log
     grep -Fq '/crash_after_response_1 (' test.log
   fi
+}
+
+# Build separately so a compile error can never count as a detected duplicate.
+export GOPROXY=off
+for package in handler fixed job broken; do
+  go test -mod=readonly -c -o "$package.test" "./$package"
+  trace="$package.net"
+  check_replay "$package" "$trace"
+
+  # strace can lose the syscall name as a thread exits. Retry only a lone
+  # detach marker after checking the test result. Require a clean trace.
+  detached='^[0-9]+[[:blank:]]+[?]{3}[(] <detached [.]{3}>$'
+  if [[ $(<"$trace") =~ $detached ]]; then
+    trace="$package-retry.net"
+    echo "Incomplete strace output for $package, tracing the same binary once more" >&2
+    check_replay "$package" "$trace"
+  fi
+  [[ ! -s "$trace" ]]
 done
-echo "All published consumer checks passed for core $version and adapter $adapter. No network syscalls in the test processes."
+echo "All published consumer checks passed for core $version and adapter $adapter. No network syscalls in the verified traces."
