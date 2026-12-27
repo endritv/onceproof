@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -140,10 +139,8 @@ func TestLostReplyInlineRetry(t *testing.T) {
 		"unused": `Check("LoseResponse"): no matching write returned a 2xx response`,
 	} {
 		t.Run(mode, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestLostReplyInlineRetry$")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_LOST_REPLY="+mode)
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != (mode == "safe") || !strings.Contains(string(out), want) || strings.Contains(string(out), "crash_after_response_2") {
+			out, err := runProbe(t, "^TestLostReplyInlineRetry$", "ONCEPROOF_LOST_REPLY="+mode)
+			if (err == nil) != (mode == "safe") || !strings.Contains(out, want) || strings.Contains(out, "crash_after_response_2") {
 				t.Fatalf("unexpected test outcome %v\n%s", err, out)
 			}
 		})

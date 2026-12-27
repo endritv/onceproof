@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -34,11 +34,10 @@ func TestRendezvousDoubleReceipt(t *testing.T) {
 		return
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestRendezvousDoubleReceipt$", "-test.v", "-test.timeout=10s")
-	cmd.Env = append(os.Environ(), "ONCEPROOF_DOUBLE_RECEIPT=1", "GOMAXPROCS=1")
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "receipt   expected 1, got 2") ||
-		!strings.Contains(string(out), "--- PASS: TestRendezvousDoubleReceipt/normal_run") {
+	t.Setenv("GOMAXPROCS", "1")
+	out, err := runProbe(t, "^TestRendezvousDoubleReceipt$", "ONCEPROOF_DOUBLE_RECEIPT=1", "-test.timeout=10s")
+	if err == nil || !strings.Contains(out, "receipt   expected 1, got 2") ||
+		!strings.Contains(out, "--- PASS: TestRendezvousDoubleReceipt/normal_run") {
 		t.Fatalf("expected a duplicate only on concurrent delivery, got %v\n%s", err, out)
 	}
 }
@@ -97,4 +96,28 @@ func TestRendezvousCanceled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "the other delivery finished") {
 		t.Fatalf("expected cancellation and an unmatched call, got %v", err)
 	}
+}
+
+func TestRendezvousCanceledWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		workers := newPair()
+		waiter := context.WithValue(ctx, rendezvousKey{}, workers[0])
+		result := make(chan error, 1)
+		go func() { result <- Rendezvous(waiter) }()
+
+		// Let the first delivery block before cancelling, with its peer still alive.
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("delivery returned before cancellation: %v", err)
+		default:
+		}
+		cancel()
+
+		if err := <-result; !errors.Is(err, context.Canceled) {
+			t.Errorf("waiting delivery got %v, want context.Canceled", err)
+		}
+	})
 }

@@ -2,8 +2,12 @@ package onceproof
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestBlankKeyDoesNotProtectACharge(t *testing.T) {
@@ -69,4 +73,39 @@ func TestRecorderUsesWireKey(t *testing.T) {
 			return response.Body.Close()
 		}
 	})
+}
+
+type trackedBody struct {
+	io.Reader
+	closes int
+}
+
+func (b *trackedBody) Close() error {
+	b.closes++
+	return nil
+}
+
+func TestFailedUploadNeverReachesProvider(t *testing.T) {
+	readErr := errors.New("short upload")
+	body := &trackedBody{Reader: io.MultiReader(strings.NewReader(`{"amount":`), iotest.ErrReader(readErr))}
+	req, err := http.NewRequestWithContext(t.Context(), "POST", charges, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := 0
+	run, _ := prepare(t, func(_ *testing.T, run *Run) func(context.Context) error {
+		run.Responses.HandleFunc("POST pay.test/charges", func(http.ResponseWriter, *http.Request) { accepted++ })
+		return func(context.Context) error { return nil }
+	})
+	run.worker.Start(nil)
+
+	response, err := run.Client.Do(req)
+
+	if response != nil || !errors.Is(err, readErr) {
+		t.Fatalf("expected the upload error without a response, got %v, %v", response, err)
+	}
+	if body.closes != 1 || accepted != 0 || len(run.requests.all()) != 0 || run.worker.Turns().Len() != 0 {
+		t.Errorf("got %d closes, %d charges, %d recorded requests and %d crash points",
+			body.closes, accepted, len(run.requests.all()), run.worker.Turns().Len())
+	}
 }

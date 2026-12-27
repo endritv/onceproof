@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,16 +67,52 @@ func TestConcurrentFailures(t *testing.T) {
 		"error":  {"onceproof: duplicate order"},
 	} {
 		t.Run(mode, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestConcurrentFailures$", "-test.v")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_CONCURRENT_CASE="+mode)
-			out, err := cmd.CombinedOutput()
-			if err == nil || !strings.Contains(string(out), "--- FAIL: TestConcurrentFailures/concurrent_deliveries") {
+			out, err := runProbe(t, "^TestConcurrentFailures$", "ONCEPROOF_CONCURRENT_CASE="+mode)
+			if err == nil || !strings.Contains(out, "--- FAIL: TestConcurrentFailures/concurrent_deliveries") {
 				t.Fatalf("expected concurrent deliveries to fail, got %v\n%s", err, out)
 			}
 			for _, line := range want {
-				if !strings.Contains(string(out), line) {
+				if !strings.Contains(out, line) {
 					t.Errorf("missing %q in output\n%s", line, out)
 				}
+			}
+		})
+	}
+}
+
+// A skipped or unreadable baseline must never start the pair. Otherwise
+// even a correct handler would appear to have added two effects.
+func TestConcurrentNeedsBaseline(t *testing.T) {
+	if mode := os.Getenv("ONCEPROOF_BASELINE"); mode != "" {
+		check := StrictConcurrent
+		if mode == "optional" {
+			check = Concurrent
+		}
+		check(t, func(t *testing.T, run *Run) func(context.Context) error {
+			if mode != "unreadable" {
+				t.Skip("fixture unavailable")
+			}
+			run.Snapshot("ledger", func() (string, error) {
+				return "", errors.New("read transaction aborted")
+			})
+			return func(context.Context) error { return nil }
+		})
+		return
+	}
+
+	for _, tc := range []struct {
+		mode, outcome, diagnostic string
+	}{
+		{"optional", "SKIP", "the normal run was skipped or filtered out"},
+		{"required", "FAIL", "the normal run was skipped or filtered out"},
+		{"unreadable", "FAIL", `reading Snapshot("ledger"): read transaction aborted`},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			out, err := runProbe(t, "^TestConcurrentNeedsBaseline$", "ONCEPROOF_BASELINE="+tc.mode)
+
+			if (err != nil) != (tc.outcome == "FAIL") || !strings.Contains(out, "--- "+tc.outcome+": TestConcurrentNeedsBaseline (") ||
+				!strings.Contains(out, tc.diagnostic) || strings.Contains(out, "/concurrent_deliveries") || strings.Contains(out, "panic:") {
+				t.Fatalf("expected %s before the pair, got %v\n%s", tc.outcome, err, out)
 			}
 		})
 	}

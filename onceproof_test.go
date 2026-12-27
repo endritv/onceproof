@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +18,6 @@ import (
 
 const charges = "https://pay.test/charges"
 
-// post sends a request with an idempotency key, unless key is empty, and
-// returns the answer's body.
 func post(ctx context.Context, client *http.Client, url, key string) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
@@ -39,8 +36,6 @@ func post(ctx context.Context, client *http.Client, url, key string) (string, er
 	return string(body), err
 }
 
-// reports checks the function and returns what was reported, a line for each
-// repeat.
 func reports(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) []string {
 	t.Helper()
 
@@ -200,8 +195,6 @@ func TestClientStopsWithTheContext(t *testing.T) {
 	})
 }
 
-// TestFuncFailsTheTest checks failures in a child process, because they would
-// fail this test too.
 func TestFuncFailsTheTest(t *testing.T) {
 	runs := 0
 	setups := map[string]func(run *Run) func(context.Context) error{
@@ -318,14 +311,15 @@ func TestFuncFailsTheTest(t *testing.T) {
 		"no function":                {"--- FAIL: TestFuncFailsTheTest/normal_run", "setup returned no function"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestFuncFailsTheTest$", "-test.v")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_SETUP="+name)
-			out, err := cmd.CombinedOutput()
+			out, err := runProbe(t, "^TestFuncFailsTheTest$", "ONCEPROOF_SETUP="+name)
+			if strings.Contains(out, "panic:") != strings.HasPrefix(name, "panics") {
+				t.Fatalf("unexpected panic outcome for %q\n%s", name, out)
+			}
 			if passed := name == "own goroutine" || name == "no work"; (err == nil) != passed {
 				t.Errorf("the test ended with %v", err)
 			}
 			for _, line := range want {
-				if !strings.Contains(string(out), line) {
+				if !strings.Contains(out, line) {
 					t.Errorf("the output has no %q", line)
 				}
 			}

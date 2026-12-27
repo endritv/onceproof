@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -34,12 +33,10 @@ func TestCheckIncompleteOrder(t *testing.T) {
 		return
 	}
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCheckIncompleteOrder$", "-test.v")
-	cmd.Env = append(os.Environ(), "ONCEPROOF_PARTIAL=1")
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), `Check("confirmation"): order still pending`) ||
-		!strings.Contains(string(out), "--- FAIL: TestCheckIncompleteOrder/crash_after_response_1") ||
-		!strings.Contains(string(out), "--- PASS: TestCheckIncompleteOrder/crash_after_the_function") {
+	out, err := runProbe(t, "^TestCheckIncompleteOrder$", "ONCEPROOF_PARTIAL=1")
+	if err == nil || !strings.Contains(out, `Check("confirmation"): order still pending`) ||
+		!strings.Contains(out, "--- FAIL: TestCheckIncompleteOrder/crash_after_response_1") ||
+		!strings.Contains(out, "--- PASS: TestCheckIncompleteOrder/crash_after_the_function") {
 		t.Fatalf("unexpected result %v\n%s", err, out)
 	}
 }

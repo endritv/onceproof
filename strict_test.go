@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -72,14 +71,12 @@ func TestStrictDeliveries(t *testing.T) {
 		{"concurrent excluded", "pair", "/^normal_run$", false, []string{"concurrent deliveries were skipped"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestStrictDeliveries$"+tc.filter)
-			cmd.Env = append(os.Environ(), "ONCEPROOF_STRICT="+tc.mode)
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.pass || strings.Contains(string(out), "private-balance") || strings.Contains(string(out), "panic:") {
+			out, err := runProbe(t, "^TestStrictDeliveries$"+tc.filter, "ONCEPROOF_STRICT="+tc.mode)
+			if (err == nil) != tc.pass || strings.Contains(out, "private-balance") || strings.Contains(out, "panic:") {
 				t.Fatalf("unexpected result %v\n%s", err, out)
 			}
 			for _, want := range tc.want {
-				if !strings.Contains(string(out), want) {
+				if !strings.Contains(out, want) {
 					t.Fatalf("missing %q\n%s", want, out)
 				}
 			}
