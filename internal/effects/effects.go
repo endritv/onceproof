@@ -141,12 +141,7 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 			continue
 		}
 		current.attempts++
-		key := request.key()
-		if key != "" && len(l.ignored) != 0 {
-			if u, err := url.Parse(request.URL); err == nil && l.ignored[strings.ToLower(u.Host)] {
-				key = ""
-			}
-		}
+		key, declared := l.effectiveKey(request)
 		if key != "" || request.Method == http.MethodPut || request.Method == http.MethodDelete {
 			// Fragments never reach the server. Keep the full path and query.
 			target, _, _ := strings.Cut(request.URL, "#")
@@ -156,7 +151,15 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 				id.body = string(request.Body)
 			}
 			if first, ok := seen[id]; ok {
-				if l.checkKeys && key != "" && !bytes.Equal(first, request.Body) {
+				// Count sees setup requests again on each snapshot. Only a
+				// new attempt that relies on the key needs a provider decision.
+				active := l.started && current.attempts > l.before.attempts
+				if key != "" && active && !declared {
+					if err := l.assumeKey(target); err != nil {
+						return nil, totals{}, err
+					}
+				}
+				if (l.checkKeys || l.strict && active) && key != "" && !bytes.Equal(first, request.Body) {
 					path, _, _ := strings.Cut(target, "?")
 					return nil, totals{}, fmt.Errorf("%s %s reused an Idempotency-Key with a different request body", request.Method, address(path))
 				}

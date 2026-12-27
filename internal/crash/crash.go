@@ -19,6 +19,7 @@ var Err = errors.New("onceproof: simulated crash")
 // in each later run. It goes by request and not by position, because requests
 // sent at the same time finish in any order.
 type Turns struct {
+	strict bool
 	normal map[string]int
 	taken  map[string]bool
 }
@@ -93,6 +94,10 @@ func (w *Worker) crashesAfter(request string, recovers bool) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.working {
+		return false
+	}
+	// An additional write in a replay can't take a baseline response's turn.
+	if w.turns != nil && w.turns.strict && w.seen[request] >= w.turns.normal[request] {
 		return false
 	}
 	if w.turns != nil && w.turns.normal[request] == 0 {

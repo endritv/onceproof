@@ -109,3 +109,32 @@ func TestWorkerFindsWhoRecovers(t *testing.T) {
 		t.Errorf("crashed is %v and missed is %q for a goroutine of its own", worker.State().Crashed, worker.State().Missed)
 	}
 }
+
+// A replay-only write or an extra attempt cannot stand in for a baseline reply.
+func TestStrictTurnsOnlyCoverBaselineResponses(t *testing.T) {
+	const charge, receipt = "POST https://pay.test/charges", "POST https://mail.test/receipt"
+	normal := newWorker()
+	normal.Start(nil)
+	normal.Responded(charge)
+	normal.Responded(receipt)
+	turns := normal.Turns()
+	turns.strict = true
+	for _, test := range []struct {
+		order []string
+		want  string
+	}{
+		{[]string{"POST https://pay.test/debug", charge}, charge},
+		{[]string{charge, charge, receipt}, receipt},
+	} {
+		worker := newWorker()
+		worker.Start(turns)
+		deliver(func() {
+			for _, request := range test.order {
+				worker.Responded(request)
+			}
+		})
+		if after := worker.State().After; after != test.want {
+			t.Errorf("crashed after %q, want %q", after, test.want)
+		}
+	}
+}
