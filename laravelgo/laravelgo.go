@@ -9,6 +9,7 @@ package laravelgo
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -40,6 +41,7 @@ type App struct {
 	strict, trustEmailIDs bool
 	checks                effects.Checks
 	httpLog               effects.RequestLog
+	t                     *testing.T
 	counts                map[string]func() int
 	allowed               map[string]bool
 	answers               map[string][]any
@@ -78,10 +80,22 @@ func (a *App) TrustEmailIDs() { a.trustEmailIDs = true }
 // to a third-party SDK. count returns how often it has happened so far in this
 // run, and name is what the report calls it. onceproof also calls count between
 // the workflow's steps. Use a name distinct from automatic effects.
+// Call Count from the setup goroutine. A blank name, nil callback or
+// repeated name fails the current subtest immediately.
 //
 //	texts := smstest.New(app)
 //	app.Count("text message", func() int { return len(texts.Sent()) })
 func (a *App) Count(name string, count func() int) {
+	a.t.Helper()
+	if strings.TrimSpace(name) == "" {
+		a.t.Fatal("onceproof: Count needs a nonblank name")
+	}
+	if count == nil {
+		a.t.Fatalf("onceproof: Count(%q) needs a callback", name)
+	}
+	if _, exists := a.counts[name]; exists {
+		a.t.Fatalf("onceproof: Count(%q) was registered twice", name)
+	}
 	a.counts[name] = count
 }
 
@@ -240,6 +254,7 @@ func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larav
 	t.Helper()
 
 	app := &App{
+		t:        t,
 		counts:   map[string]func() int{},
 		allowed:  map[string]bool{},
 		worker:   crash.NewWorker(recoverer),

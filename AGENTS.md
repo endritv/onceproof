@@ -17,3 +17,10 @@ go mod tidy -diff
 ```
 
 Run the safe examples and the intentionally failing checkout separately as described in the [README](README.md).
+
+## Merged branches
+
+Use pull requests for changes to `main`. After a merge, verify the source
+branch tip is an ancestor of `main` and no open PR uses it as head or base.
+Then delete the merged source branch. Preserve `main`, tags and unrelated
+branches. Leave a branch in place if its tip has changed since verification.
