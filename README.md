@@ -112,7 +112,7 @@ names so they cannot mask automatic effects.
 
 ## Choose which failures should stop the test
 
-The additional checks below are available on this branch after v0.1.0.
+The additional checks below are available starting in v0.2.0.
 Replace the entry point and keep the same setup function.
 
 | Scenario | Check for repeats | Also require complete work and explicit provider assumptions |

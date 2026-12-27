@@ -27,6 +27,12 @@ export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org GOPRIVATE=
 go version
 go mod init example.org/consumer
 core=github.com/endritv/onceproof
+# Requesting both versions up front can mask a stale core requirement.
+go get "$core/laravelgo@$version"
+resolved=$(go list -m "$core")
+echo "Adapter alone selected $resolved"
+[[ $resolved == "$core $version" ]]
+
 go get "$core@$version" "$core/laravelgo@$version"
 go get ./shop
 go mod verify
