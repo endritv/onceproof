@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/endritv/onceproof/internal/crash"
@@ -34,6 +35,7 @@ type Run struct {
 	requests  *recorder
 	httpLog   effects.RequestLog
 	worker    *crash.Worker
+	t         *testing.T
 	counts    map[string]func() int
 	allowed   map[string]bool
 }
@@ -57,9 +59,21 @@ func (r *Run) Snapshot(name string, read func() (string, error)) {
 // Count checks something that Client doesn't see, such as rows in a database.
 // count returns how often it has happened so far in this run, and name is what
 // the report calls it. Use a name distinct from automatic effects.
+// Call Count from the setup goroutine. A blank name, nil callback or
+// repeated name fails the current subtest immediately.
 //
 //	run.Count("text message", func() int { return len(texts.Sent) })
 func (r *Run) Count(name string, count func() int) {
+	r.t.Helper()
+	if strings.TrimSpace(name) == "" {
+		r.t.Fatal("onceproof: Count needs a nonblank name")
+	}
+	if count == nil {
+		r.t.Fatalf("onceproof: Count(%q) needs a callback", name)
+	}
+	if _, exists := r.counts[name]; exists {
+		r.t.Fatalf("onceproof: Count(%q) was registered twice", name)
+	}
 	r.counts[name] = count
 }
 
@@ -207,6 +221,7 @@ func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.C
 		Responses: responses,
 		requests:  requests,
 		worker:    worker,
+		t:         t,
 		counts:    map[string]func() int{},
 		allowed:   map[string]bool{},
 	}
