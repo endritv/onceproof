@@ -1,0 +1,157 @@
+---
+name: onceproof
+description: Write or debug retry and idempotency tests with onceproof for Go HTTP handlers, Laravel Go queued jobs and workflows. Use when a crash or redelivery might duplicate a charge, lose an effect or leave the wrong saved state.
+---
+
+# Test a retry with onceproof
+
+Identify the operation that can run twice and the outcome that must happen
+once. Ask which identifier survives redelivery and what the provider actually
+guarantees. Test the application's real entry point with a fresh fixture for
+each run. Keep durable state across attempts within that run.
+
+Use fake providers, isolated test databases and test data only. Inject
+`run.Client` in Go or use Laravel's test HTTP client. Replace SDKs, direct
+network calls and other external effects with local fakes before running.
+Never send real payments or mail.
+
+## Choose the smallest test
+
+These examples target Go 1.27+ and onceproof v0.2.0. Inspect the project's
+`go.mod` first. To try the examples independently, start in an empty directory
+and run `go mod init example.org/retry`. Install only the dependency needed
+for the chosen example, with the developer's approval.
+
+### Go function
+
+Run `go get github.com/endritv/onceproof@v0.2.0`. Save as `charge_test.go`.
+
+```go
+package retry
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/endritv/onceproof"
+)
+
+func TestCharge(t *testing.T) {
+	onceproof.StrictFunc(t, func(t *testing.T, run *onceproof.Run) func(context.Context) error {
+		run.TrustKeys("pay.test")
+
+		return func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, "POST", "https://pay.test/charges", nil)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Idempotency-Key", "charge-order-42")
+			res, err := run.Client.Do(req)
+			if err != nil {
+				return err
+			}
+			return res.Body.Close()
+		}
+	})
+}
+```
+
+Run `go test -count=1 -v -run '^TestCharge$' .`. Remove the header line in
+this example and rerun. Expect `POST https://pay.test/charges` with
+`expected 1, got 2`. Restore the key and verify the replay passes. In the
+application, call its handler inside the returned function and derive the key
+from the operation ID. A constant key shared across orders is unsafe.
+
+### Laravel Go job and workflow
+
+Run `go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
+Save as `delivery_test.go`.
+
+```go
+package retry
+
+import (
+	"context"
+	"testing"
+
+	"github.com/endritv/onceproof/laravelgo"
+	laravel "go.laravel.com"
+	"go.laravel.com/db"
+	"go.laravel.com/db/sqlite"
+	"go.laravel.com/httpclient"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/queue"
+	"go.laravel.com/workflow"
+)
+
+type Charge struct{ Order string }
+
+func (Charge) JobOptions() queue.Options { return queue.Options{Tries: 3} }
+
+func (c Charge) Handle(ctx context.Context) error {
+	_, err := httpclient.JSON(map[string]string{"order": c.Order}).
+		Header("Idempotency-Key", "charge-"+c.Order).
+		Post(ctx, "https://pay.test/charges")
+	return err
+}
+
+type Checkout struct{ Order string }
+
+func (c Checkout) Handle(run *workflow.Run) error {
+	return run.Do("charge", Charge{Order: c.Order}.Handle)
+}
+
+func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	opts := laravel.Options{
+		Drivers:   []db.Driver{sqlite.Driver},
+		Jobs:      []any{Charge{}},
+		Workflows: []any{Checkout{}},
+		Migrations: []db.Migration{
+			{Name: "queue_tables", Run: queue.CreateTables},
+			{Name: "workflow_tables", Run: workflow.CreateTables},
+		},
+	}
+	env := laraveltest.Env(map[string]string{"DATABASE_URL": "sqlite::memory:"})
+	return laraveltest.New(t, opts, append(with, laraveltest.RefreshDatabase, env)...)
+}
+
+func TestJob(t *testing.T) {
+	laravelgo.StrictJob(t, newClient, func(app *laravelgo.App) any {
+		app.TrustKeys("pay.test")
+		return Charge{Order: "42"}
+	})
+}
+
+func TestWorkflow(t *testing.T) {
+	laravelgo.StrictWorkflow(t, newClient, func(app *laravelgo.App) any {
+		app.TrustKeys("pay.test")
+		return Checkout{Order: "42"}
+	})
+}
+```
+
+Run `go test -count=1 -v -run '^Test(Job|Workflow)$' .`. Remove the
+`Header(...).` line to expose both duplicates, then restore it. For a real
+app, pass its test client factory, forward all test options and return the
+registered job or workflow. For `StrictJob`, the job options must allow
+`Tries > 1` or `RetryFor > 0`, with `MaxErrors != 1`. A workflow can use
+`workflow.CurrentStep(ctx).Key` for one operation within that step.
+
+## Interpret the replay
+
+- Run the entire parent test. A filter can omit the baseline or a crash point.
+  Strict mode fails incomplete replays and missing effects. Identify the
+  failing crash point and compare expected and observed counts.
+- The examples model a provider that honors keys. Only use `TrustKeys` for
+  the exact host (including port) if that guarantee covers the retry window.
+  Keep the payload byte-stable. Use `IgnoreKeys` to model a provider that
+  ignores the header. Only use `app.TrustEmailIDs()` for a matching mail
+  guarantee. Fakes receive every attempt and cannot verify a live contract.
+- Counts can miss a bad baseline or an update to an existing row. Use
+  `Check` to assert the required outcome even in the normal run and
+  `Snapshot` to compare selected saved values across runs. Use `Count` with
+  a distinct name for an injected SDK fake. No automatic SDK interception
+  or crash between arbitrary database writes is provided.
+- Report the command, crash point, unsafe result, corrected result and any
+  assumptions. A passing test covers only the exercised paths.
