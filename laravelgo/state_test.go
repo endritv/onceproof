@@ -35,10 +35,6 @@ func (b billing) Handle(run *workflow.Run) error {
 
 func balanceClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	opts := options()
-	opts.Migrations = append(opts.Migrations, db.Migration{Name: "create_balances", Run: func(ctx context.Context) error {
-		_, err := db.Exec(ctx, "create table balances (amount integer not null)")
-		return err
-	}})
 	opts.Jobs = append(opts.Jobs, debit{})
 	opts.Workflows = append(opts.Workflows, billing{})
 	return laraveltest.New(t, opts, append(with, onDatabase, laraveltest.RefreshDatabase)...)
@@ -87,4 +83,27 @@ func TestCheckBalance(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Laravel reuses migrated PostgreSQL and MySQL databases across clients.
+// A balance check must work even if a regular client created the schema.
+func TestBalanceAfterOrdinaryClient(t *testing.T) {
+	t.Run("ordinary client", func(t *testing.T) {
+		client := newClient(t)
+
+		_, err := db.Exec(client.Context(), "insert into balances (amount) values (100)")
+
+		if err != nil {
+			t.Fatalf("shared migrations must create balances: %v", err)
+		}
+	})
+	t.Run("next checkout", func(t *testing.T) {
+		client := balanceClient(t)
+
+		rows, err := db.Table("balances").Count(client.Context())
+
+		if err != nil || rows != 0 {
+			t.Fatalf("expected the previous balance to roll back, got %d rows and error %v", rows, err)
+		}
+	})
 }
