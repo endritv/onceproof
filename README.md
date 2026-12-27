@@ -13,6 +13,35 @@ a Go test. It flags work it observes more often on retry than in a normal run.
 It works with any Go function, and with workflows and queued jobs in
 [Laravel Go](https://go.laravel.com).
 
+## Try a crash
+
+With Go 1.27 or newer, run these commands one at a time. The examples
+use a fake payment service, fake mail and in-memory SQLite.
+
+```bash
+git clone https://github.com/endritv/onceproof.git
+cd onceproof/examples
+go test -count=1 -v ./broken
+go test -count=1 -v ./fixed
+```
+
+The [broken checkout](examples/broken/checkout.go) fails on purpose. Look for
+`expected 1, got 2` on the charge and the receipt in separate crash replays.
+The [fixed checkout](examples/fixed/checkout.go) reuses each step's key on
+retry. The fakes still receive every attempt. onceproof counts one effect
+per key, assuming the providers honor those keys.
+
+For coding agents, review the [onceproof skill](skills/onceproof/SKILL.md).
+To install it from the default branch, run the [Skills CLI](https://skills.sh/docs)
+in your own project.
+
+```bash
+npx skills add endritv/onceproof --skill onceproof
+```
+
+Try asking “Use onceproof to test my Go handler for a duplicate charge if
+the worker crashes after the HTTP response. Use a fake provider.”
+
 ## Install
 
 For plain Go:
@@ -79,13 +108,12 @@ stable business identifier instead.
 
 If the workflow waits for an approval, answer it with `app.Resume(token, value)`.
 
-From a checkout, run the [handler](examples/handler), [workflow](examples/fixed)
-and [job](examples/job) with the fake payment service.
+From the repository root, run the [handler](examples/handler),
+[workflow](examples/fixed), [job](examples/job) and other safe examples.
 
 ```bash
 cd examples
 go test -race -v ./handler ./fixed ./job ./state ./timeout ./overlap
-go test -v ./broken  # intentionally fails for the charge and receipt
 ```
 
 Run the parent test when rerunning a failure. A subtest filter can omit
