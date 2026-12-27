@@ -53,8 +53,8 @@ func (a *App) notice(step string) error {
 	return nil
 }
 
-// countEmails adds the sent and queued emails to counts. Emails with one ID
-// count once, because a provider that honours the ID delivers only the first.
+// countEmails adds the sent and queued emails to counts. Strict checks count
+// each attempt unless the application explicitly trusts email IDs.
 func (a *App) countEmails(counts map[string]int) {
 	emails := a.Mail.Emails()
 	for _, queued := range a.Mail.QueuedEmails() {
@@ -62,7 +62,7 @@ func (a *App) countEmails(counts map[string]int) {
 	}
 	seen := map[string]bool{}
 	for _, email := range emails {
-		if email.ID != "" && seen[email.ID] {
+		if (!a.strict || a.trustEmailIDs) && email.ID != "" && seen[email.ID] {
 			continue
 		}
 		seen[email.ID] = true

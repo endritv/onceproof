@@ -107,6 +107,7 @@ func TestKilledWorker(t *testing.T) {
 		{"job: stable key", "after the job", 2, 1},
 		{"job: one try", "after the job", 1, 1},
 		{"job: guarded", "after the response", 2, 2},
+		{"job: lost reply", "after the response", 3, 1},
 		{"job: guarded, with a key", "after the response", 2, 1},
 		{"job: guarded in a transaction", "after the response", 2, 2},
 	} {
@@ -124,6 +125,11 @@ func TestKilledWorker(t *testing.T) {
 					key = time.Now().String()
 				}
 				charges[key] = true
+				if test.scenario == "job: lost reply" && requests == 1 {
+					// Commit the charge, then close the connection without a response.
+					// The in-process retry succeeds before the worker is killed.
+					panic(http.ErrAbortHandler)
+				}
 			}))
 			defer server.Close()
 

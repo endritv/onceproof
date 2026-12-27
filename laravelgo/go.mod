@@ -52,7 +52,7 @@ require (
 )
 
 require (
-	github.com/endritv/onceproof v0.1.1-0.20261226214511-bd5b8b15d1c5
+	github.com/endritv/onceproof v0.1.1-0.20261227121816-96b9c5a27a19
 	go.laravel.com v0.5.0
 )
 

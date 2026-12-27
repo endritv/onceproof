@@ -36,12 +36,14 @@ type App struct {
 	// Mail records the emails the application sends and queues.
 	Mail *mailtest.Fake
 
-	checks  effects.Checks
-	httpLog effects.RequestLog
-	counts  map[string]func() int
-	allowed map[string]bool
-	answers map[string][]any
-	worker  *crash.Worker
+	snapshots             effects.Snapshots
+	strict, trustEmailIDs bool
+	checks                effects.Checks
+	httpLog               effects.RequestLog
+	counts                map[string]func() int
+	allowed               map[string]bool
+	answers               map[string][]any
+	worker                *crash.Worker
 
 	// counted is what had happened when the last step was saved, and unseen
 	// names the steps in which nothing did.
@@ -61,6 +63,17 @@ func (a *App) Check(name string, check func() error) {
 	a.checks.Add(name, check)
 }
 
+// Snapshot compares a stable string read from final state with the normal
+// run. The callback can query the test database before rollback. Only its
+// name is reported on mismatch.
+func (a *App) Snapshot(name string, read func() (string, error)) {
+	a.snapshots.Add(name, read)
+}
+
+// TrustEmailIDs declares that the email provider deduplicates messages by ID
+// for the full retry window. Strict checks count every email by default.
+func (a *App) TrustEmailIDs() { a.trustEmailIDs = true }
+
 // Count checks something that onceproof doesn't count by itself, such as calls
 // to a third-party SDK. count returns how often it has happened so far in this
 // run, and name is what the report calls it. onceproof also calls count between
@@ -76,6 +89,12 @@ func (a *App) Count(name string, count func() int) {
 // Idempotency-Key have different bodies in one run. It compares bytes, so
 // even a change in JSON whitespace counts. Call it in setup.
 func (a *App) CheckKeys() { a.httpLog.CheckKeys() }
+
+// TrustKeys declares that the provider honours Idempotency-Key for the
+// entire retry window. Call it in setup with an exact host such as
+// "pay.test" or "pay.test:8443". Host matching ignores case and includes
+// the port. Use IgnoreKeys instead for providers that ignore the header.
+func (a *App) TrustKeys(host string) { a.httpLog.TrustKeys(host) }
 
 // IgnoreKeys models a provider that ignores Idempotency-Key. Call it in
 // setup with a URL host such as "pay.test" or "pay.test:8443". The host
@@ -138,8 +157,19 @@ func Workflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *l
 	check(t, workflows, newClient, setup, workflows.report)
 }
 
+// StrictWorkflow adds missing-effect, skipped-replay and provider checks
+// to [Workflow]. Declare [App.TrustKeys] or [App.IgnoreKeys] for repeated
+// HTTP keys and [App.TrustEmailIDs] if mail delivery honours the ID.
+func StrictWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any) {
+	t.Helper()
+	k := workflows
+	k.strict = true
+	check(t, k, newClient, setup, k.report)
+}
+
 // kind is a kind of work that Laravel runs again after a crash.
 type kind struct {
+	strict bool
 	// label is the format of a piece of work in a report.
 	label string
 	// key is the code for something that stays the same when the work runs
@@ -155,7 +185,11 @@ type kind struct {
 // report fails the test.
 func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
 	t.Helper()
-	t.Error(effects.Describe(crash, repeats, advice(k.key)))
+	tips := advice(k.key)
+	if k.strict {
+		tips = append(tips, effects.Advice{Mark: emailPrefix, Text: "Strict mode counts each email. If the provider honours email IDs, declare app.TrustEmailIDs() in setup."})
+	}
+	t.Error(effects.Describe(crash, repeats, tips))
 }
 
 // check reports the work that a crash repeats, after each piece of it and after
@@ -163,11 +197,15 @@ func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
 func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report crash.Report) {
 	t.Helper()
 
-	crash.Check(t, k.label, func(t *testing.T, at crash.Point) (crash.Run, error) {
+	crash.CheckRuns(t, k.label, k.strict, func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
 		app, err := boot(t, newClient, k.recoverer)
 		if err != nil {
 			return crash.Run{}, err
+		}
+		if k.strict {
+			app.strict = true
+			app.httpLog.Strict()
 		}
 		work := setup(app)
 		if work == nil {
@@ -178,19 +216,22 @@ func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Optio
 			done, err = k.run(app, work, at)
 			return err
 		})
-		if err == nil {
+		var state map[string]string
+		if err == nil && done != nil {
 			app.httpLog.Log(t)
-			if done != nil {
-				if err := app.checks.Verify(); err != nil {
-					t.Errorf("onceproof: %v", err)
-				}
+			state, err = app.snapshots.Read()
+			if err := app.checks.Verify(); err != nil {
+				t.Errorf("onceproof: %v", err)
 			}
 		}
 		if err == nil && done == nil {
+			if k.strict {
+				return crash.Run{}, errors.New("cannot exercise a retry because the job allows only one try or one error")
+			}
 			t.Log("onceproof: Laravel doesn't run this job again after a crash, because its options allow only one try or one error")
 		}
 
-		return crash.Run{Worker: app.worker, Did: did, Allowed: app.allowed, Work: done, Unseen: app.unseen}, err
+		return crash.Run{Worker: app.worker, State: state, Did: did, Allowed: app.allowed, Work: done, Unseen: app.unseen}, err
 	}, report)
 }
 
@@ -238,12 +279,28 @@ func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larav
 func (a *App) responded(response *httpclient.Response) {
 	a.mu.Lock()
 	found, name := -1, ""
-	for i, sent := range a.HTTP.Sent() {
+	records := a.HTTP.Recorded()
+	// A connection failure and a request allowed through to a test server
+	// both have a nil fake response. Prefer a recorded reply. A failed POST
+	// must never take a later GET's turn, including after a successful retry.
+	target := response.URL.String()
+	faked := false
+	for _, record := range records {
+		if record.Response != nil && record.Request.URL == target {
+			faked = true
+			break
+		}
+	}
+	for i, record := range records {
+		sent := record.Request
+		here := sent.URL == target
+		if record.Response == nil && (faked || !here) {
+			continue
+		}
 		request := effects.Request{Method: sent.Method, URL: sent.URL}
 		if a.answered[i] || !request.Changes() {
 			continue
 		}
-		here := sent.URL == response.URL.String()
 		if found < 0 || here {
 			found, name = i, request.Name()
 		}
@@ -251,7 +308,9 @@ func (a *App) responded(response *httpclient.Response) {
 			break
 		}
 	}
-	a.answered[found] = true
+	if found >= 0 {
+		a.answered[found] = true
+	}
 	a.mu.Unlock()
 	if found >= 0 {
 		a.worker.Responded(name)
