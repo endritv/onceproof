@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -30,7 +29,6 @@ import (
 	"go.laravel.com/workflow"
 )
 
-// scenario is a workflow that behaves as the entry of scenarios with its name.
 type scenario struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
@@ -298,7 +296,6 @@ var texts atomic.Int64
 // api is the payment provider's address, a real server in TestWorkerProcess.
 var api = cmp.Or(os.Getenv("ONCEPROOF_API"), "https://pay.test")
 
-// send makes one request, with key as its idempotency key unless it's empty.
 func send(ctx context.Context, method, path, key string) error {
 	request := httpclient.Header("Accept", "application/json")
 	if key != "" {
@@ -391,8 +388,6 @@ func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, options(), append(with, onDatabase, laraveltest.RefreshDatabase)...)
 }
 
-// reports runs the scenario and returns what check reported, a line
-// for each repeat. The setups run before each run of the workflow.
 func reports(t *testing.T, name string, setups ...func(app *App)) []string {
 	t.Helper()
 
@@ -465,7 +460,6 @@ func TestWorkflowReportsRepeats(t *testing.T) {
 	}
 }
 
-// TestRowsThatSetupAddsDontCount seeds rows, which are the same in every run.
 func TestRowsThatSetupAddsDontCount(t *testing.T) {
 	seed := func(app *App) {
 		if err := errors.Join(pay(app.Context(), "a"), pay(app.Context(), "b")); err != nil {
@@ -625,7 +619,6 @@ func TestAllow(t *testing.T) {
 	}
 }
 
-// TestDriveExplainsWhyItCantFinish covers the runs that onceproof can't judge.
 func TestDriveExplainsWhyItCantFinish(t *testing.T) {
 	for _, test := range []struct{ scenario, crashAfter, want string }{
 		{"waits for approval", "", `waits for "approval"`},
@@ -753,8 +746,6 @@ func TestAdvice(t *testing.T) {
 	}
 }
 
-// TestWorkflowFailsTheTest runs an unsafe workflow in a child process,
-// because a failure here would fail this test too.
 func TestWorkflowFailsTheTest(t *testing.T) {
 	if name := os.Getenv("ONCEPROOF_SCENARIO"); name != "" {
 		Workflow(t, newClient, func(*App) any { return scenario{Name: strings.TrimSuffix(name, ", passes")} })
@@ -788,14 +779,12 @@ func TestWorkflowFailsTheTest(t *testing.T) {
 		{"reads only, passes", []string{`onceproof: saw no work that a crash could repeat in the step "look up"`, "workflow_test.go:"}},
 	} {
 		t.Run(test.scenario, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestWorkflowFailsTheTest$", "-test.v")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_SCENARIO="+test.scenario)
-			out, err := cmd.CombinedOutput()
+			out, err := runProbe(t, "^TestWorkflowFailsTheTest$", "ONCEPROOF_SCENARIO="+test.scenario)
 			if passes := test.want == nil || strings.HasSuffix(test.scenario, ", passes"); (err == nil) != passes {
 				t.Errorf("the test ended with %v", err)
 			}
 			for _, want := range test.want {
-				if !strings.Contains(string(out), want) {
+				if !strings.Contains(out, want) {
 					t.Errorf("the output has no %q", want)
 				}
 			}

@@ -3,7 +3,6 @@ package onceproof
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -53,14 +52,12 @@ func TestFilteredCrashChecks(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestFilteredCrashChecks$"+test.run, "-test.skip="+test.skip)
-			cmd.Env = append(os.Environ(), "ONCEPROOF_FILTER_CASE="+test.mode)
-			out, err := cmd.CombinedOutput()
-			if (err != nil) != (test.mode == "unsafe") || strings.Contains(string(out), "panic:") {
+			out, err := runProbe(t, "^TestFilteredCrashChecks$"+test.run, "ONCEPROOF_FILTER_CASE="+test.mode, "-test.skip="+test.skip)
+			if (err != nil) != (test.mode == "unsafe") || strings.Contains(out, "panic:") {
 				t.Fatalf("unexpected result %v\n%s", err, out)
 			}
 			for _, want := range test.want {
-				if !strings.Contains(string(out), want) {
+				if !strings.Contains(out, want) {
 					t.Fatalf("missing %q in output\n%s", want, out)
 				}
 			}

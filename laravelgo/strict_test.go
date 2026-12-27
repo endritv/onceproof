@@ -3,7 +3,6 @@ package laravelgo
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -101,14 +100,12 @@ func TestStrictLaravel(t *testing.T) {
 		{"workflow trusted email", true, []string{"crash_after_send_receipt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestStrictLaravel$")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_STRICT_LARAVEL="+tc.name)
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.pass || strings.Contains(string(out), "SKIP") || strings.Contains(string(out), "panic:") {
+			out, err := runProbe(t, "^TestStrictLaravel$", "ONCEPROOF_STRICT_LARAVEL="+tc.name)
+			if (err == nil) != tc.pass || strings.Contains(out, "SKIP") || strings.Contains(out, "panic:") {
 				t.Fatalf("unexpected result %v\n%s", err, out)
 			}
 			for _, want := range tc.want {
-				if !strings.Contains(string(out), want) {
+				if !strings.Contains(out, want) {
 					t.Fatalf("missing %q\n%s", want, out)
 				}
 			}

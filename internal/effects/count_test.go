@@ -29,7 +29,7 @@ func TestRequestLogExcludesSetupAndReads(t *testing.T) {
 	if _, err := log.Count(sent); err != nil {
 		t.Fatal(err)
 	}
-	// A workflow step finished.
+
 	sent = append(sent, Request{Method: "GET"}, write)
 	if _, err := log.Count(sent); err != nil {
 		t.Fatal(err)

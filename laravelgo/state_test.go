@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -74,14 +73,12 @@ func TestCheckBalance(t *testing.T) {
 
 	for _, mode := range []string{"job", "workflow", "job-guarded", "workflow-guarded"} {
 		t.Run(mode, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestCheckBalance$", "-test.v")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_BALANCE="+mode)
-			out, err := cmd.CombinedOutput()
+			out, err := runProbe(t, "^TestCheckBalance$", "ONCEPROOF_BALANCE="+mode)
 			if strings.HasSuffix(mode, "guarded") {
-				if err != nil || !strings.Contains(string(out), "--- PASS: TestCheckBalance/crash_after_") {
+				if err != nil || !strings.Contains(out, "--- PASS: TestCheckBalance/crash_after_") {
 					t.Fatalf("expected one debit: %v\n%s", err, out)
 				}
-			} else if err == nil || !strings.Contains(string(out), `Check("balance"): balance is 80, want 90`) {
+			} else if err == nil || !strings.Contains(out, `Check("balance"): balance is 80, want 90`) {
 				t.Fatalf("expected a double debit: %v\n%s", err, out)
 			}
 		})

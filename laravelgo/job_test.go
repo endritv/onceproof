@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +18,6 @@ import (
 	"go.laravel.com/queue"
 )
 
-// task is a job that behaves as the entry of tasks with its name.
 type task struct {
 	Name string `json:"name"`
 }
@@ -45,12 +43,10 @@ var taskOptions = map[string]queue.Options{
 	"needs both tries": {Tries: 2},
 }
 
-// charge is a job's request without a key.
 func charge(ctx context.Context) error { return send(ctx, "POST", "/charges", "") }
 
 func attemptKey(ctx context.Context) string { return string(queue.AttemptOf(ctx).ID()) }
 
-// chargeOnSecondTry does nothing on the first try but return first.
 func chargeOnSecondTry(ctx context.Context, first error) error {
 	if queue.AttemptOf(ctx).Number() == 1 {
 		return first
@@ -182,7 +178,6 @@ func (unknownTask) Handle(context.Context) error { return nil }
 
 func (unknownTask) JobOptions() queue.Options { return queue.Options{Tries: 3} }
 
-// invoice is a row of the once table.
 type invoice struct {
 	ID int64 `db:"id"`
 }
@@ -237,8 +232,6 @@ func TestJobNeedsNoDatabase(t *testing.T) {
 	}, func(*App) any { return task{Name: "stable key"} })
 }
 
-// TestJobFailsTheTest runs jobs in a child process, because a failure here
-// would fail this test too.
 func TestJobFailsTheTest(t *testing.T) {
 	if name := os.Getenv("ONCEPROOF_SCENARIO"); name != "" {
 		Job(t, newClient, func(*App) any {
@@ -270,14 +263,12 @@ func TestJobFailsTheTest(t *testing.T) {
 		{"recovers", false, []string{"--- FAIL: TestJobFailsTheTest/crash_after_response_1", "recovered from the simulated crash"}},
 	} {
 		t.Run(test.task, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestJobFailsTheTest$", "-test.v")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_SCENARIO="+test.task)
-			out, err := cmd.CombinedOutput()
+			out, err := runProbe(t, "^TestJobFailsTheTest$", "ONCEPROOF_SCENARIO="+test.task)
 			if (err == nil) != test.passes {
 				t.Errorf("the test ended with %v", err)
 			}
 			for _, want := range test.want {
-				if !strings.Contains(string(out), want) {
+				if !strings.Contains(out, want) {
 					t.Errorf("the output has no %q", want)
 				}
 			}
@@ -285,5 +276,30 @@ func TestJobFailsTheTest(t *testing.T) {
 				t.Logf("%s", out)
 			}
 		})
+	}
+}
+
+func TestJobStopsBeforeSetupWhenClientDropsOptions(t *testing.T) {
+	if os.Getenv("ONCEPROOF_DROP_OPTIONS") == "1" {
+		dropsOptions := func(t testing.TB, _ ...laraveltest.Option) *laraveltest.Client {
+			t.Cleanup(func() { t.Log("client cleanup ran") })
+			return newClient(t)
+		}
+		Job(t, dropsOptions, func(*App) any {
+			t.Log("job setup ran")
+			return task{Name: "stable key"}
+		})
+		return
+	}
+
+	out, err := runProbe(t, "^TestJobStopsBeforeSetupWhenClientDropsOptions$", "ONCEPROOF_DROP_OPTIONS=1")
+
+	if err == nil || !strings.Contains(out, "--- FAIL: TestJobStopsBeforeSetupWhenClientDropsOptions/normal_run") ||
+		!strings.Contains(out, "crashes after a response would be missed") || !strings.Contains(out, "laraveltest.New") {
+		t.Fatalf("expected a client configuration failure before setup, got %v\n%s", err, out)
+	}
+	if strings.Count(out, "client cleanup ran") != 1 || strings.Contains(out, "job setup ran") ||
+		strings.Contains(out, "crash_after_") || strings.Contains(out, "panic:") {
+		t.Errorf("expected only the initial client to start and clean up\n%s", out)
 	}
 }

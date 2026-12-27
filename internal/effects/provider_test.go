@@ -30,7 +30,7 @@ func TestProviderWarning(t *testing.T) {
 		log.Log(t)
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestProviderWarning$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.v", "-test.run=^TestProviderWarning$", "-test.gocoverdir="+os.Getenv("GOCOVERDIR"))
 	cmd.Env = append(os.Environ(), "ONCEPROOF_WARN=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "assuming") || !strings.Contains(string(out), "TrustKeys") ||
@@ -115,5 +115,25 @@ func TestSetupKeys(t *testing.T) {
 		if strict && err == nil || !strict && (!log.assumed || err != nil) {
 			t.Fatalf("expected a policy decision for a reused setup key, got %v, implicit %t", err, log.assumed)
 		}
+	}
+}
+
+func TestProviderPolicyCannotBeInferredFromRequestHeaders(t *testing.T) {
+	var log RequestLog
+	log.Strict()
+	log.TrustKeys("pay.test")
+	if _, err := log.Count(nil); err != nil {
+		t.Fatal(err)
+	}
+	req := keyedWrite()
+	req.URL = "/charge?token=private-query"
+	req.Header.Set("Host", "pay.test")
+	req.Header["Unused"] = nil
+
+	_, err := log.Count([]Request{req, req})
+
+	if err == nil || !strings.Contains(err.Error(), "cannot assume the provider honours Idempotency-Key") ||
+		strings.Contains(err.Error(), "pay.test") || strings.Contains(err.Error(), "private-") {
+		t.Errorf("expected an undeclared provider without leaking request details, got %v", err)
 	}
 }

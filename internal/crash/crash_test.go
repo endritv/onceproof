@@ -3,6 +3,7 @@ package crash
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -136,5 +137,43 @@ func TestStrictTurnsOnlyCoverBaselineResponses(t *testing.T) {
 		if after := worker.State().After; after != test.want {
 			t.Errorf("crashed after %q, want %q", after, test.want)
 		}
+	}
+}
+
+func TestReplacementSurvivesTheRemainingResponses(t *testing.T) {
+	baseline := newWorker()
+	baseline.Start(nil)
+	baseline.Responded(capture)
+	worker := newWorker()
+	worker.Start(baseline.Turns())
+
+	worker.Kill()
+	dead := worker.State()
+	worker.Replace()
+	crashedAgain := deliver(func() { worker.Responded(capture) })
+
+	if !dead.Crashed || !dead.Dead || dead.After != "" {
+		t.Errorf("a step crash was attributed to a reply: %+v", dead)
+	}
+	if got := worker.State(); crashedAgain || got.Dead || !got.Crashed || got.After != "" {
+		t.Errorf("the replacement must retain the original crash without dying again: %+v", got)
+	}
+}
+
+func TestRecoveredCrashNamesTheLostResponse(t *testing.T) {
+	baseline := newWorker()
+	baseline.Start(nil)
+	baseline.Responded(capture)
+	worker := newWorker()
+	worker.Start(baseline.Turns())
+
+	escaped := deliver(func() {
+		defer func() { _ = recover() }()
+		worker.Responded(capture)
+	})
+
+	state := worker.State()
+	if escaped || !state.Dead || !strings.Contains(state.Recovered().Error(), "recovered from the simulated crash after the response to "+capture) {
+		t.Fatalf("recovery must identify the response the dead worker consumed: %+v", state)
 	}
 }

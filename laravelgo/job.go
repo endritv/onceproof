@@ -77,31 +77,47 @@ func process(app *App, job any, at crash.Point) ([]string, error) {
 	}
 	ctx := app.Context()
 	queued := &delivery{crashes: at.After != "", worker: app.worker}
-	if err := queued.dispatch(ctx, job); err != nil {
-		return nil, err
-	}
-	worker, err := queue.From(ctx).Worker(queue.From(ctx).DefaultConnection())
+	worker, err := queued.prepare(ctx, queue.From(ctx).DefaultConnection(), job)
 	if err != nil {
 		return nil, err
 	}
 
 	app.worker.Start(at.Turns)
-	for queued.tries < maxAdvances {
-		queued.tries++
-		processed, err := worker.Process(ctx, queued)
+	return queued.run(ctx, app, worker.Process)
+}
+
+// Resolve the worker before dispatch so a bad connection can't strand a
+// unique job's lock.
+func (d *delivery) prepare(ctx context.Context, connection string, job any) (*queue.Worker, error) {
+	worker, err := queue.From(ctx).Worker(connection)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.dispatch(ctx, job); err != nil {
+		return nil, err
+	}
+	return worker, nil
+}
+
+// run retries job failures under Laravel's policy. A failure to settle the
+// reservation is a queue error, so the outcome of the attempt is unknown.
+func (d *delivery) run(ctx context.Context, app *App, attempt func(context.Context, queue.Reserved) (queue.Processed, error)) ([]string, error) {
+	for d.tries < maxAdvances {
+		d.tries++
+		processed, err := attempt(ctx, d)
 		if err != nil {
 			return nil, err
 		}
-		state := app.worker.State()
+		state := d.worker.State()
 		switch {
 		case state.Dead && state.After != "" && (processed.Err == nil || !strings.Contains(processed.Err.Error(), crash.Err.Error())):
 			return nil, state.Recovered()
 		case state.Dead:
-			app.worker.Replace()
+			d.worker.Replace()
 		case processed.Outcome == queue.Succeeded, processed.Outcome == queue.Deleted:
 			return []string{"the job"}, nil
 		case processed.Outcome == queue.Released, processed.Outcome == queue.Retrying:
-			app.Travel(queued.delay)
+			app.Travel(d.delay)
 		case state.Crashed:
 			return nil, fmt.Errorf("the job succeeds normally, but %s after the crash: %w", processed.Outcome, processed.Err)
 		default:
