@@ -72,7 +72,6 @@ func (d killDriver) Reserve(ctx context.Context, queues []string) (queue.Reserve
 	return job, err
 }
 
-// work runs the next job on the queue.
 func work(client *laraveltest.Client) error {
 	ctx := client.Context()
 	worker, err := queue.From(ctx).Worker("jobs")

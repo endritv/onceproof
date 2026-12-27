@@ -3,7 +3,6 @@ package laravelgo
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -45,10 +44,8 @@ func TestJobKeyPolicy(t *testing.T) {
 		"ignored": "POST https://pay.test/charges   expected 1, got 2",
 	} {
 		t.Run(name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestJobKeyPolicy$")
-			cmd.Env = append(os.Environ(), "ONCEPROOF_KEY_POLICY="+name)
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != (name == "same") || !strings.Contains(string(out), want) {
+			out, err := runProbe(t, "^TestJobKeyPolicy$", "ONCEPROOF_KEY_POLICY="+name)
+			if (err == nil) != (name == "same") || !strings.Contains(out, want) {
 				t.Fatalf("expected %q, got %v\n%s", want, err, out)
 			}
 		})

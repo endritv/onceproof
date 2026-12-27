@@ -217,3 +217,62 @@ Require a fake server test for response loss and request identity before
 adding a transport dependency. Streaming retries, arbitrary database
 instruction boundaries and multi-connection contention remain outside
 these tests. macOS, PostgreSQL, MySQL and hosted CI were not exercised here.
+
+## Statement coverage audit from c5783b6
+
+The baseline and final profiles use the repository's race and coverage
+flags on Linux amd64, Go 1.27.5, Laravel Go 0.5.0 and SQLite. The table
+counts each source block once across the test binaries in its module.
+
+| Package | Before | After |
+| --- | ---: | ---: |
+| onceproof | 177/196 | 196/196 |
+| internal/crash | 100/119 | 119/119 |
+| internal/effects | 162/171 | 171/171 |
+| laravelgo | 243/277 | 282/282 |
+
+All 66 core functions and 47 Laravel functions had full statement
+coverage. The extra five Laravel statements come from separating queue
+preparation and the retry loop. Public entry points and CI thresholds
+are unchanged. Full statement coverage leaves other schedules, combinations
+of branches and provider behavior to verify separately.
+
+### Where the gaps were
+
+Some tests intentionally fail in a child process. The original parent
+profile missed those counters. The test harness now passes the Go tool's
+coverage directory to the same instrumented executable. Go combines the
+counters. The tests still verify failure messages and exit outcomes.
+The following counts refer to the original profile, before forwarding.
+
+| Source file | Missed | Behavior verified |
+| --- | ---: | --- |
+| `concurrent.go` | 9 | Skipped, failed or unreadable baseline, missing pair, worker error, double debit and receipt |
+| `onceproof.go` | 7 | Empty setup, handler failure before or after crash, swallowed panic, duplicate and final check diagnostics |
+| `recorder.go`, `rendezvous.go`, `timeout.go` | 3 | Truncated upload closes without a charge, cancellation while blocked, unused lost reply |
+| `internal/crash/check.go` | 15 | First report for each duplicate, cleanup order, invalid baseline, skipped or unreachable responses and asynchronous delivery |
+| `internal/crash/crash.go` | 4 | Replacement after a step crash and recovery that swallows the simulated crash |
+| `internal/effects/checks.go`, `count.go`, `effects.go` | 5 | All failed checks in order, nil callback, hostless request, unrelated or empty headers |
+| `internal/effects/state.go` | 4 | Snapshot registration drift in either direction, changed private values and missing positive counts |
+| `laravelgo/effects.go` | 5 | Provider conflict, busy cursor, schema rename during counting and preservation of the last good snapshot |
+| `laravelgo/job.go` | 10 | Default options, invalid invoice, worker lookup, failed acknowledgement, recovered crash and reservation lifecycle |
+| `laravelgo/laravelgo.go` | 12 | Client configuration, nil job, one try, assertion failures, key and mail policies, duplicate reporting |
+| `laravelgo/workflow.go` | 7 | Invalid name, count conflicts before and during a step, failed reads after commit, swallowed crash and retrying an approval |
+
+Laravel validates the default connection during startup. The missing
+connection test calls the private preparation helper with an unconfigured
+name, then verifies that a valid dispatch can still take the unique lock.
+The acknowledgement test runs Laravel's worker with a reservation that
+fails just its delete operation after one fake charge.
+
+Run both commands below in the root module and again in `laravelgo`.
+The first measures each package independently. The second also counts
+calls made by other packages in the same module. Inspect both profiles
+with `go tool cover -func`.
+
+```sh
+go test -race -count=1 -shuffle=438012 -coverprofile=package.out ./...
+go test -race -count=1 -shuffle=968517 -coverpkg=./... -coverprofile=cover.out ./...
+go tool cover -func=package.out
+go tool cover -func=cover.out
+```
