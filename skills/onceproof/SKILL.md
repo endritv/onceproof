@@ -69,9 +69,16 @@ from the operation ID. A constant key shared across orders is unsafe.
 
 ### Laravel Go job and workflow with Go 1.27 or newer
 
-Run `go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
-The adapter selects core v0.2.0 in a fresh module and also works with
-core v0.2.1. Laravel Go v0.5.0 requires Go 1.27 in either case. Save as
+**In an existing app**, use the project's test client and database driver.
+If the adapter is missing, run `go get github.com/endritv/onceproof/laravelgo@v0.2.0`.
+Compare `go list -m go.laravel.com` before and after the install and review
+`go.mod` and `go.sum`. SQLite belongs to the framework module. Pinning its
+package to an older version can downgrade the whole app.
+
+**Only in a new disposable module**, run
+`go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
+This selects core v0.2.0 and Laravel Go v0.5.0. The adapter also works with
+core v0.2.1. Use a current patch of Go 1.27 or newer. Save the demo as
 `delivery_test.go`.
 
 ```go
