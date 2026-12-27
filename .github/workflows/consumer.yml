@@ -1,14 +1,19 @@
 name: published consumer
 
-# Publish the core tag first, then tag the Laravel adapter.
+# Paired releases run on the adapter tag. For a core-only patch, dispatch
+# with the new core version and the existing adapter version.
 on:
   push:
     tags: ["laravelgo/v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: Matching published version of both modules, such as v0.1.0
+        description: Published core version, such as v0.2.1
         required: true
+        type: string
+      adapter_version:
+        description: Published adapter version, such as v0.2.0 (defaults to the core version)
+        required: false
         type: string
 
 permissions:
@@ -35,8 +40,9 @@ jobs:
       - name: Check the published modules
         env:
           VERSION: ${{ inputs.version }}
+          ADAPTER_VERSION: ${{ inputs.adapter_version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             VERSION=${GITHUB_REF_NAME#laravelgo/}
           fi
-          bash examples/check-release.sh "$VERSION"
+          bash examples/check-release.sh "$VERSION" "${ADAPTER_VERSION:-$VERSION}"

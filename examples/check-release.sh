@@ -3,8 +3,10 @@
 set -euo pipefail
 
 version=${1:-}
-if [[ $# != 1 || ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
-  echo "usage: $0 v0.1.0" >&2
+adapter=${2-$version}
+semver='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+if [[ $# -gt 2 || ! $version =~ $semver || ! $adapter =~ $semver ]]; then
+  echo "usage: $0 CORE_VERSION [ADAPTER_VERSION]" >&2
   exit 2
 fi
 command -v strace >/dev/null
@@ -27,21 +29,25 @@ export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org GOPRIVATE=
 go version
 go mod init example.org/consumer
 core=github.com/endritv/onceproof
+check_version() {
+  local resolved
+  resolved=$(go list -m "$1")
+  echo "$resolved"
+  [[ $resolved == "$1 $2" ]]
+}
+
 # Requesting both versions up front can mask a stale core requirement.
-go get "$core/laravelgo@$version"
+go get "$core/laravelgo@$adapter"
 resolved=$(go list -m "$core")
 echo "Adapter alone selected $resolved"
-[[ $resolved == "$core $version" ]]
+[[ $resolved == "$core $adapter" ]]
 
-go get "$core@$version" "$core/laravelgo@$version"
+go get "$core@$version" "$core/laravelgo@$adapter"
 go get ./shop
 go mod verify
 if grep -E '^[[:space:]]*replace\b' go.mod; then exit 1; fi
-for module in "$core" "$core/laravelgo"; do
-  resolved=$(go list -m "$module")
-  echo "$resolved"
-  [[ $resolved == "$module $version" ]]
-done
+check_version "$core" "$version"
+check_version "$core/laravelgo" "$adapter"
 
 # Build separately so a compile error can never count as a detected duplicate.
 export GOPROXY=off
@@ -64,4 +70,4 @@ for package in handler fixed job broken; do
     grep -Fq '/crash_after_response_1 (' test.log
   fi
 done
-echo "All published consumer checks passed for $version. No network syscalls in the test processes."
+echo "All published consumer checks passed for core $version and adapter $adapter. No network syscalls in the test processes."

@@ -3,6 +3,13 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
+## 0.2.1 (2026-12-27)
+
+- Lower the minimum Go version for the core module to 1.25. The Laravel Go
+  adapter stays at v0.2.0 and still requires Go 1.27, as do the examples.
+- Add a [retry testing skill](skills/onceproof/SKILL.md) for Codex and
+  Claude Code, with runnable Go, queued job and workflow tests.
+
 ## 0.2.0 (2026-12-27)
 
 - Add `StrictFunc`, `StrictConcurrent`, `StrictJob` and `StrictWorkflow` to

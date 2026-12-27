@@ -1,3 +1,3 @@
 module github.com/endritv/onceproof
 
-go 1.27
+go 1.25

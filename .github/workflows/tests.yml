@@ -16,12 +16,19 @@ jobs:
   test:
     name: ${{ matrix.module }} on ${{ matrix.os }}, Go ${{ matrix.go }}
     runs-on: ${{ matrix.os }}
+    env:
+      # An automatic upgrade would hide a regression in the minimum Go version.
+      GOTOOLCHAIN: local
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         go: ["1.27.0", stable]
         module: [".", laravelgo]
+        include:
+          - { os: ubuntu-latest, module: ".", go: "1.25.0" }
+          - { os: ubuntu-latest, module: ".", go: "1.25.x" }
+          - { os: ubuntu-latest, module: ".", go: "1.26.x" }
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -34,7 +41,9 @@ jobs:
           go-version: ${{ matrix.go }}
           cache-dependency-path: "**/go.sum"
       - name: Test
-        run: go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
+        run: |
+          go version
+          go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
       - name: Coverage is at least 85%
         run: go tool cover -func=cover.out | awk '/^total:/ { print; exit ($3 + 0 < 85) }'
 

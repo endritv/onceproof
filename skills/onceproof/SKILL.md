@@ -1,6 +1,6 @@
 ---
 name: onceproof
-description: Write or debug retry and idempotency tests with onceproof for Go HTTP handlers, Laravel Go queued jobs and workflows. Use when a crash or redelivery might duplicate a charge, lose an effect or leave the wrong saved state.
+description: Write or debug retry and idempotency tests with onceproof for Go functions, HTTP handlers, Laravel Go queued jobs and workflows. Use when a crash or redelivery might duplicate a charge, lose an effect or leave the wrong saved state.
 ---
 
 # Test a retry with onceproof
@@ -17,14 +17,18 @@ Never send real payments or mail.
 
 ## Choose the smallest test
 
-These examples target Go 1.27+ and onceproof v0.2.0. Inspect the project's
-`go.mod` first. To try the examples independently, start in an empty directory
-and run `go mod init example.org/retry`. Install only the dependency needed
-for the chosen example, with the developer's approval.
+Inspect the project's `go.mod` and `go version` first. Use `StrictFunc` for a
+Go function that sends HTTP writes. Choose `StrictJob` or `StrictWorkflow` to
+exercise Laravel's queue or workflow engine. If the provider contract is
+unknown, test with `IgnoreKeys` before assuming deduplication.
 
-### Go function
+To try either example independently, start in an empty directory and run
+`go mod init example.org/retry`. The commands below modify module files.
+Use the project's existing dependencies when possible.
 
-Run `go get github.com/endritv/onceproof@v0.2.0`. Save as `charge_test.go`.
+### Go function with Go 1.25 or newer
+
+Run `go get github.com/endritv/onceproof@v0.2.1`. Save as `charge_test.go`.
 
 ```go
 package retry
@@ -63,10 +67,12 @@ this example and rerun. Expect `POST https://pay.test/charges` with
 application, call its handler inside the returned function and derive the key
 from the operation ID. A constant key shared across orders is unsafe.
 
-### Laravel Go job and workflow
+### Laravel Go job and workflow with Go 1.27 or newer
 
 Run `go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
-Save as `delivery_test.go`.
+The adapter selects core v0.2.0 in a fresh module and also works with
+core v0.2.1. Laravel Go v0.5.0 requires Go 1.27 in either case. Save as
+`delivery_test.go`.
 
 ```go
 package retry
