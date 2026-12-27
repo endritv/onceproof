@@ -3,6 +3,11 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
+## Unreleased
+
+- Lower the minimum Go version for the core module to 1.25. The Laravel Go
+  adapter and examples still require Go 1.27.
+
 ## 0.2.0 (2026-12-27)
 
 - Add `StrictFunc`, `StrictConcurrent`, `StrictJob` and `StrictWorkflow` to

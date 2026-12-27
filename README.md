@@ -27,7 +27,14 @@ For Laravel Go:
 go get github.com/endritv/onceproof/laravelgo
 ```
 
-You need Go 1.27 or newer.
+Both published v0.2.0 modules require Go 1.27 or newer. In this checkout,
+the plain Go module builds and runs its tests on Go 1.25 and newer.
+The Laravel Go adapter and the `examples` module still require Go 1.27
+because Laravel Go v0.5.0 requires it.
+
+For security updates, use the latest patch of a
+[supported Go release](https://go.dev/doc/devel/release#policy). Go 1.25
+is a compatibility target and no longer receives security fixes.
 
 ## Test a Go function
 
