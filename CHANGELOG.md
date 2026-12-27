@@ -3,7 +3,7 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
-## Unreleased
+## 0.2.0 (2026-12-27)
 
 - Add `StrictFunc`, `StrictConcurrent`, `StrictJob` and `StrictWorkflow` to
   detect missing effects, skipped replays and undeclared key assumptions.
@@ -21,10 +21,12 @@ minor version may change the API.
   DELETE bodies.
 - Reject custom counts that would hide automatic effects. Respect exact
   allowances for retry-only requests.
-- Skip incomplete filtered replays with guidance. Report HTTP attempts and
-  deduplicated totals and omit the simulated queue panic stack.
+- Explain incomplete filtered replays and fail them in strict mode. Report
+  HTTP attempts and deduplicated totals and omit the simulated queue panic stack.
 - Add a queued job example, a regression script and a published-module
   consumer check for paired release tags.
+- Prepare the queue worker before dispatch and use the same test schema
+  for Laravel database clients on SQLite, PostgreSQL and MySQL.
 
 ## 0.1.0 (2026-12-26)
 
