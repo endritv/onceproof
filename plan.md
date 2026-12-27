@@ -101,7 +101,7 @@ Provider-specific key expiration and adapters for gRPC or a particular SDK
 need concrete service contracts and demand. In the meantime use Count for
 external effects and Check for application invariants.
 
-## Validation results
+## Validation results at 35c8647
 
 Linux amd64, Go 1.27.5 and SQLite were used for the 19 consumer checks.
 All observations matched the expected outcomes for both versions. The branch corrected six false-negative cases and six
@@ -129,3 +129,29 @@ A changed warning format may restore the verbose stack. A regression test
 checks this behavior. Concurrent releases two handlers together and cannot
 guarantee a specific schedule. A lost response is modeled by stopping the
 worker before it acts on the response. The test never opens a payment socket.
+
+## Second iteration from 35c8647
+
+The branch already checks changed key payloads on request, lets a host ignore
+keys, runs final assertions, compares concurrent deliveries, logs attempt
+counts, and includes a job example and release consumer CI. Keep those APIs.
+
+A baseline probe passed with a missing SDK receipt and a balance of 80 instead
+of 90. A Laravel job also passed when the first attempt charged the customer
+and the second skipped the receipt. Neither probe opened a network socket.
+
+1. Add strict entry points for functions, concurrent deliveries, jobs and
+   workflows. Require a host policy before trusting keys, check payloads,
+   compare effects in both directions and fail on missing replay coverage.
+   Preserve existing calls and explain unconfirmed key assumptions in verbose
+   logs. Exercise stable and unsafe controls and deliberate Allow exceptions.
+2. Compare named final-state snapshots against the baseline without printing
+   their values. Exercise a persisted partial write, an update and an SDK
+   effect. Keep Check for application-specific predicates.
+3. Simulate a timeout after a fake successful write so application retry code
+   runs. Show lost acknowledgements in both clients. Coordinate two Go workers
+   at a chosen point without sleeps and fail cleanly if a participant exits.
+4. Run public consumer examples, full race suites, vet, lint and tidy. Pin the
+   adapter to a verified core commit. Keep gRPC transport support deferred
+   until a concrete service needs it. Use a fake client, Count and snapshots
+   for SDK behavior without pulling new dependencies into the core.
