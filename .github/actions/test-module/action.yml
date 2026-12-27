@@ -1,0 +1,38 @@
+name: Test a Go module
+description: Run the race suite and check statement coverage on the selected Go toolchain.
+inputs:
+  module:
+    description: Module directory relative to the repository root
+    required: true
+  go-version:
+    description: Go version or version selector for setup-go
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: setup
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache-dependency-path: |
+          ${{ inputs.module }}/go.mod
+          ${{ inputs.module }}/go.sum
+    - name: Test
+      shell: bash
+      working-directory: ${{ inputs.module }}
+      env:
+        SELECTED_GO: ${{ steps.setup.outputs.go-version }}
+      run: |
+        go version
+        test "$(go env GOVERSION)" = "go$SELECTED_GO"
+        go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
+    - name: Coverage is at least 85%
+      shell: bash
+      working-directory: ${{ inputs.module }}
+      run: |
+        go tool cover -func=cover.out | awk '
+          /^total:/ { print; totals++; percent = $3 }
+          END {
+            if (totals != 1 || percent !~ /^[0-9]+[.][0-9]+%$/) exit 1
+            if (percent + 0 < 85 || percent + 0 > 100) exit 1
+          }'

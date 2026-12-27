@@ -25,40 +25,71 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         go: ["1.27.0", stable]
         module: [".", laravelgo]
         include:
           - { os: ubuntu-latest, module: ".", go: "1.25.0" }
           - { os: ubuntu-latest, module: ".", go: "1.25.x" }
           - { os: ubuntu-latest, module: ".", go: "1.26.x" }
-    defaults:
-      run:
-        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/test-module
         with:
+          module: ${{ matrix.module }}
           go-version: ${{ matrix.go }}
-          # A cache saved by the standard-library-only core lacks Laravel dependencies.
-          cache-dependency-path: |
-            ${{ matrix.module }}/go.mod
-            ${{ matrix.module }}/go.sum
-      - name: Test
-        run: |
-          go version
-          go test -race -count=1 -coverpkg=./... -coverprofile=cover.out ./...
-      - name: Coverage is at least 85%
-        shell: bash
-        run: |
-          go tool cover -func=cover.out | awk '
-            /^total:/ { print; totals++; percent = $3 }
-            END {
-              if (totals != 1 || percent !~ /^[0-9]+[.][0-9]+%$/) exit 1
-              if (percent + 0 < 85 || percent + 0 > 100) exit 1
-            }'
+
+  macos:
+    name: macOS race and coverage
+    runs-on: macos-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Keep running after a failed combination. Each failure still fails the job.
+      - name: core on macOS, Go 1.27.0
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        uses: ./.github/actions/test-module
+        with:
+          module: "."
+          go-version: "1.27.0"
+        env:
+          GOCACHE: ${{ runner.temp }}/build-core-1.27.0
+          GOMODCACHE: ${{ runner.temp }}/modules-core-1.27.0
+      - name: core on macOS, Go stable
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        uses: ./.github/actions/test-module
+        with:
+          module: "."
+          go-version: "stable"
+        env:
+          GOCACHE: ${{ runner.temp }}/build-core-stable
+          GOMODCACHE: ${{ runner.temp }}/modules-core-stable
+      - name: laravelgo on macOS, Go 1.27.0
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        uses: ./.github/actions/test-module
+        with:
+          module: "laravelgo"
+          go-version: "1.27.0"
+        env:
+          GOCACHE: ${{ runner.temp }}/build-laravelgo-1.27.0
+          GOMODCACHE: ${{ runner.temp }}/modules-laravelgo-1.27.0
+      - name: laravelgo on macOS, Go stable
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        uses: ./.github/actions/test-module
+        with:
+          module: "laravelgo"
+          go-version: "stable"
+        env:
+          GOCACHE: ${{ runner.temp }}/build-laravelgo-stable
+          GOMODCACHE: ${{ runner.temp }}/modules-laravelgo-stable
 
   databases:
     name: ${{ matrix.name }}
