@@ -68,11 +68,18 @@ For plain Go, install the core module with Go 1.25 or newer.
 go get github.com/endritv/onceproof@v0.2.1
 ```
 
-For Laravel Go, install the adapter with Go 1.27 or newer.
+For Laravel Go, use a current patch of Go 1.27 or newer. In an existing
+application, install just the adapter and check the selected versions.
 
 ```bash
+go list -m go.laravel.com
 go get github.com/endritv/onceproof/laravelgo@v0.2.0
+go list -m go.laravel.com github.com/endritv/onceproof/laravelgo github.com/endritv/onceproof
 ```
+
+Review the changes to `go.mod` and `go.sum`. The SQLite driver is part of
+`go.laravel.com`. Pinning the driver to v0.5.0 in a v0.6.0 app downgrades
+the entire framework. Reserve that pin for the [standalone skill demo](skills/onceproof/SKILL.md).
 
 The adapter selects core v0.2.0 in a new module. You can also run the
 plain Go install command to upgrade core to v0.2.1. The adapter and the
