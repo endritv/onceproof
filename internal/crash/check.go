@@ -66,6 +66,10 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 	}) {
 		return
 	}
+	// T.Run also returns true when a filter or t.Skip prevented the run.
+	if normal.Worker == nil {
+		t.Skipf("onceproof: the normal run was skipped or filtered out. Run %s without subtest filters.", t.Name())
+	}
 	reported := map[string]bool{}
 	for _, work := range normal.Work {
 		run("crash after "+work, Point{After: work}, func(t *testing.T, run Run) {
@@ -81,7 +85,16 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 	}
 	turns := normal.Worker.Turns()
 	for i := range turns.Len() {
-		run(fmt.Sprintf("crash after response %d", i+1), Point{Turns: turns}, func(t *testing.T, run Run) {
+		name := fmt.Sprintf("crash after response %d", i+1)
+		// A replay takes the next unused turn. If an earlier subtest never
+		// took its turn, this one would crash after the wrong response.
+		if len(turns.taken) != i {
+			t.Run(name, func(sub *testing.T) {
+				sub.Skipf("onceproof: an earlier response was skipped. Run %s without subtest filters.", t.Name())
+			})
+			continue
+		}
+		run(name, Point{Turns: turns}, func(t *testing.T, run Run) {
 			t.Helper()
 			state := run.Worker.State()
 			switch {

@@ -3,6 +3,20 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
+## Unreleased
+
+- Add `CheckKeys`, `IgnoreKeys` and final-state `Check` to both Go and Laravel
+  tests, and `onceproof.Concurrent` for two deliveries of a Go handler.
+- Match blank, padded and differently cased HTTP headers, fragments and
+  implicit GET requests to HTTP behavior. Keep keys separate from PUT and
+  DELETE bodies.
+- Reject custom counts that would hide automatic effects. Respect exact
+  allowances for retry-only requests.
+- Skip incomplete filtered replays with guidance. Report HTTP attempts and
+  deduplicated totals and omit the simulated queue panic stack.
+- Add a queued job example, a regression script and a published-module
+  consumer check for paired release tags.
+
 ## 0.1.0 (2026-12-26)
 
 First release.

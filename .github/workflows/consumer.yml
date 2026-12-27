@@ -1,0 +1,42 @@
+name: published consumer
+
+# Publish the core tag first, then tag the Laravel adapter.
+on:
+  push:
+    tags: ["laravelgo/v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Matching published version of both modules, such as v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Install strace if needed
+        run: |
+          if ! command -v strace; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+      - name: Check the published modules
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            VERSION=${GITHUB_REF_NAME#laravelgo/}
+          fi
+          bash examples/check-release.sh "$VERSION"

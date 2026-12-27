@@ -36,6 +36,8 @@ type App struct {
 	// Mail records the emails the application sends and queues.
 	Mail *mailtest.Fake
 
+	checks  effects.Checks
+	httpLog effects.RequestLog
 	counts  map[string]func() int
 	allowed map[string]bool
 	answers map[string][]any
@@ -52,16 +54,34 @@ type App struct {
 	answered map[int]bool
 }
 
+// Check registers a read-only assertion in setup. It runs after the normal
+// workflow or retryable job and after each successful replay, while the
+// test database is still available. Use it to verify updates to existing rows.
+func (a *App) Check(name string, check func() error) {
+	a.checks.Add(name, check)
+}
+
 // Count checks something that onceproof doesn't count by itself, such as calls
 // to a third-party SDK. count returns how often it has happened so far in this
 // run, and name is what the report calls it. onceproof also calls count between
-// the workflow's steps:
+// the workflow's steps. Use a name distinct from automatic effects.
 //
 //	texts := smstest.New(app)
 //	app.Count("text message", func() int { return len(texts.Sent()) })
 func (a *App) Count(name string, count func() int) {
 	a.counts[name] = count
 }
+
+// CheckKeys fails the test if writes with the same method, target and
+// Idempotency-Key have different bodies in one run. It compares bytes, so
+// even a change in JSON whitespace counts. Call it in setup.
+func (a *App) CheckKeys() { a.httpLog.CheckKeys() }
+
+// IgnoreKeys models a provider that ignores Idempotency-Key. Call it in
+// setup with a URL host such as "pay.test" or "pay.test:8443". The host
+// must match exactly including any port, ignoring case. CheckKeys skips
+// this host. Identical PUT and DELETE requests still count once.
+func (a *App) IgnoreKeys(host string) { a.httpLog.IgnoreKeys(host) }
 
 // Allow accepts that a crash repeats effect, because that's known to be safe.
 // Copy effect from the report, without its counts:
@@ -158,6 +178,14 @@ func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Optio
 			done, err = k.run(app, work, at)
 			return err
 		})
+		if err == nil {
+			app.httpLog.Log(t)
+			if done != nil {
+				if err := app.checks.Verify(); err != nil {
+					t.Errorf("onceproof: %v", err)
+				}
+			}
+		}
 		if err == nil && done == nil {
 			t.Log("onceproof: Laravel doesn't run this job again after a crash, because its options allow only one try or one error")
 		}
@@ -179,6 +207,9 @@ func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larav
 	}
 	installed := false
 	client := newClient(t, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		if recoverer == queuedJobs.recoverer && options.Logger != nil {
+			options.Logger = jobLogger(options.Logger, app.worker)
+		}
 		customize := options.HTTP
 		options.HTTP = func(client *httpclient.Client) *httpclient.Client {
 			if customize != nil {

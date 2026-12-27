@@ -20,16 +20,16 @@ func (a *App) countEffects() (map[string]int, error) {
 	for _, r := range a.HTTP.Sent() {
 		sent = append(sent, effects.Request{Method: r.Method, URL: r.URL, Header: r.Header, Body: r.Body})
 	}
-	counts := effects.CountRequests(sent)
+	counts, err := a.httpLog.Count(sent)
+	if err != nil {
+		return nil, err
+	}
 	a.countEmails(counts)
 	if err := a.countRows(counts); err != nil {
 		return nil, err
 	}
-	for name, count := range a.counts {
-		counts[name] = count()
-	}
 
-	return counts, nil
+	return counts, effects.AddCounts(counts, a.counts)
 }
 
 // engineTables get rows from the workflow engine itself, not from a step.

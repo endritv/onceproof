@@ -250,7 +250,7 @@ func TestJobFailsTheTest(t *testing.T) {
 		passes bool
 		want   []string
 	}{
-		{"stable key", true, []string{"--- PASS: TestJobFailsTheTest/crash_after_response_1"}},
+		{"stable key", true, []string{"--- PASS: TestJobFailsTheTest/crash_after_response_1", "HTTP write attempts 2, effects counted 1"}},
 		{"no key", false, []string{
 			"--- FAIL: TestJobFailsTheTest/crash_after_the_job",
 			"onceproof: a crash after the job repeats work",

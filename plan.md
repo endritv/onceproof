@@ -1,0 +1,131 @@
+# Retry checks for Go and Laravel Go
+
+## Evidence and acceptance criteria
+
+The baseline used the published v0.1.0 modules in a separate Go 1.27.5
+consumer with `GOWORK=off`, no replacements and `go.laravel.com v0.5.0`.
+The starting commit is `74986c5`. All consumer requests used the library
+fakes. The queue and workflow used SQLite in memory. The network syscall trace for the test binary was empty.
+
+| Case | v0.1.0 observation | Expected after the change |
+| --- | --- | --- |
+| Whitespace-only key on a POST | Handler, job and workflow passed | All report 1 expected, 2 observed |
+| Same key with different outer spaces or tabs | Handler reported 2 | Pass for 1 effective request |
+| Stable key in a lowercase Go header map entry | Handler reported 2 | Pass |
+| Same key and target, changing URL fragment | Handler and job reported 2 | Pass |
+| Go request with empty Method | Handler reported a duplicate | Treat as GET |
+| Allowed retry-only webhook | Handler reported 0 vs 1 for a host wildcard | Honor the exact Allow without silencing other paths |
+| Custom Count with the same name as an automatic charge | Handler and workflow passed despite two unkeyed charges | Explain the conflict and fail |
+| A PUT body equals the next request’s key, but its payload changes | Handler passed | Count both writes |
+| Select a crash subtest without its baseline | Nil pointer panic in Worker.Turns | Explain how to run the parent test without panicking |
+
+Controls for all three APIs passed with a stable key and failed with an
+unkeyed charge. Keep these controls. Match specific failure messages so a
+compilation error, panic or skipped test cannot satisfy a negative test.
+
+## Implementation order
+
+1. Match HTTP behavior in both adapters. Trim HTTP space and tab, recognize
+   header names case-insensitively, drop fragments from target identity and
+   handle Go's implicit GET. Preserve path and query distinctions. Test that a
+   PUT or DELETE body cannot collide with a key of the same text.
+2. Protect automatic effects from custom counter collisions. Apply exact
+   allowances before grouping changed URLs. Preserve generated-ID and seeded
+   slug handling. Explain how to name custom counts.
+3. Guard missing baseline and filtered response subtests. Never present an
+   unexecuted crash point as a verified replay. Preserve unfiltered replay and
+   worker recovery semantics.
+4. Add a runnable retryable Laravel job beside the handler and checkout.
+   Reduce stack noise for the queue's simulated crash only. Preserve ordinary
+   application errors, warnings and custom logging behavior.
+5. Show attempts and effective requests in verbose runs when deduplication
+   occurs. Avoid printing keys, query strings and payloads. Document the
+   provider assumption, concurrent work, custom SDKs, and database limits.
+   Ship a repeatable public-API comparison against the published release.
+
+## Reproducing the results
+
+Run these from the repository root on Linux with Go 1.27+, Bash and strace.
+The first command downloads the published dependencies into the configured
+Go cache. The second uses the local modules from this checkout.
+
+```bash
+bash examples/check-retries.sh v0.1.0
+bash examples/check-retries.sh local
+```
+
+The [consumer tests](examples/testdata/retries/edge_test.go) exercise only
+public APIs. The script exits successfully when all 19 observations match the
+selected version. In particular, a pass on the blank-key case reproduces the
+bug in v0.1.0. The local version must report the duplicate. Six control cases
+keep the same result across versions. The filtered test checks for the known
+panic on v0.1.0 and an explicit skip on the branch.
+
+## Validation and delivery
+
+Run the same consumer against the branch. Run race tests and coverage for core
+and Laravel, including the existing killed-worker tests. Run vet, formatting,
+module tidiness and lint checks for the three modules. Check the safe examples
+and the intentionally broken checkout, including the email and charge counts.
+Use only fakes for outside services. Record any untested platforms or databases.
+
+Both Go modules share internal code. Pin the Laravel adapter to the core
+commit so installing the adapter alone works from the review branch. When
+releasing, tag the core first and update the adapter's core requirement to
+that release before tagging the adapter.
+
+## Additional checks for application contracts
+
+Three further experiments passed on v0.1.0 despite a changed payload, two
+writes to a fake provider that ignored the key, and a balance falling from
+100 to 80 instead of 90. These illustrate the default model's limits. Keep
+the existing default and make stricter checks opt-in.
+
+- Add `CheckKeys()` to Run and App. Reject a different byte sequence for the
+  same method, target and key within one run. Do not print the key or bodies.
+  `IgnoreKeys(host)` models a provider that ignores keys. Test both APIs with
+  changed and identical payloads, and verify that another host is unaffected.
+- Add `Check(name, func() error)` to both adapters. Run assertions after the
+  normal run and each successful replay. Check an account update and a partial
+  write, including after the worker misses a successful response.
+- Add `onceproof.Concurrent` for a handler with shared, thread-safe state.
+  Compare two simultaneous deliveries with a single delivery. Test a duplicate,
+  a guarded write and a stable key under the race detector. Leave database
+  concurrency to isolated multi-connection integration tests.
+- On an adapter release tag, run a clean consumer against both matching
+  published modules. Verify the two versions, the safe handler, workflow and
+  job, and the failing checkout. A checkout with local replacements should
+  never count as a successful release check.
+
+Provider-specific key expiration and adapters for gRPC or a particular SDK
+need concrete service contracts and demand. In the meantime use Count for
+external effects and Check for application invariants.
+
+## Validation results
+
+Linux amd64, Go 1.27.5 and SQLite were used for the 19 consumer checks.
+All observations matched the expected outcomes for both versions. The branch corrected six false-negative cases and six
+false-positive cases. The remaining observations were six controls and the
+filtered-run panic, now a skip. Case counts include the same bug exercised through multiple adapters.
+
+Race tests covered 91.8% of core statements and 87.8% of adapter statements.
+The safe examples passed under the race detector. The broken checkout exposed
+both duplicate effects. Formatting, vet, module tidiness and golangci-lint
+v2.14.0 passed. The release script also passed locally against v0.1.0.
+GitHub-hosted execution, macOS, MySQL and PostgreSQL remain unverified here.
+
+To exercise the extra checks and the release script, run the following
+commands from the repository root.
+
+```bash
+go test -race -count=1 ./...
+(cd laravelgo && go test -race -count=1 ./...)
+(cd examples && go test -race -count=1 ./handler ./fixed ./job)
+bash examples/check-release.sh v0.1.0
+```
+
+The queue stack filter matches Laravel Go v0.5.0's simulated retry warning.
+A changed warning format may restore the verbose stack. A regression test
+checks this behavior. Concurrent releases two handlers together and cannot
+guarantee a specific schedule. A lost response is modeled by stopping the
+worker before it acts on the response. The test never opens a payment socket.
