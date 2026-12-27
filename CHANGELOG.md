@@ -5,6 +5,15 @@ minor version may change the API.
 
 ## Unreleased
 
+- Add `StrictFunc`, `StrictConcurrent`, `StrictJob` and `StrictWorkflow` to
+  detect missing effects, skipped replays and undeclared key assumptions.
+  Declare provider guarantees with `TrustKeys` and Laravel's `TrustEmailIDs`.
+  Verbose tests explain when a repeated HTTP write relies on an implicit key policy.
+- Compare selected final state with `Snapshot`. Add `Run.LoseResponse` to
+  simulate a timeout after a fake payment succeeds and `onceproof.Rendezvous`
+  to coordinate two Go deliveries at a chosen point.
+- Keep failed Laravel writes from taking a later response's crash point.
+  Add examples for lost replies, SDK effects and partially saved orders.
 - Add `CheckKeys`, `IgnoreKeys` and final-state `Check` to both Go and Laravel
   tests, and `onceproof.Concurrent` for two deliveries of a Go handler.
 - Match blank, padded and differently cased HTTP headers, fragments and

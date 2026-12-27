@@ -19,6 +19,7 @@ type Point struct {
 // Run is what happened in one run.
 type Run struct {
 	Worker *Worker
+	State  map[string]string
 	// Did is how often each effect happened, and Allowed holds the effects
 	// that a crash may repeat.
 	Did     map[string]int
@@ -39,25 +40,44 @@ type Report func(t *testing.T, crash string, repeats []effects.Repeat)
 // transaction open until its test ends, which blocks the next one's inserts.
 func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, error), report Report) {
 	t.Helper()
+	CheckRuns(t, label, false, start, report)
+}
+
+// CheckRuns also verifies missing work and replay coverage in strict mode.
+func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T, at Point) (Run, error), report Report) {
+	t.Helper()
+	var normal Run
 
 	run := func(name string, at Point, judge func(t *testing.T, run Run)) bool {
 		t.Helper()
 
-		return t.Run(name, func(t *testing.T) {
+		executed := false
+		passed := t.Run(name, func(t *testing.T) {
 			t.Helper()
 			run, err := start(t, at)
 			if err != nil {
 				t.Fatalf("onceproof: %v", err)
 			}
+			executed = true
+			if at != (Point{}) {
+				effects.CheckState(t, normal.State, run.State)
+				if strict {
+					effects.CheckMissing(t, normal.Did, run.Did)
+				}
+			}
 			judge(t, run)
 		})
+		if strict && passed && !executed {
+			t.Errorf("onceproof: %q was skipped or filtered out. Run %s without subtest filters.", name, t.Name())
+			return false
+		}
+		return passed
 	}
 
-	var normal Run
 	if !run("normal run", Point{}, func(t *testing.T, run Run) {
 		t.Helper()
 		normal = run
-		if !slices.ContainsFunc(slices.Collect(maps.Values(run.Did)), func(count int) bool { return count > 0 }) {
+		if len(run.State) == 0 && !slices.ContainsFunc(slices.Collect(maps.Values(run.Did)), func(count int) bool { return count > 0 }) {
 			run.Unseen = run.Work
 		}
 		for _, work := range run.Unseen {
@@ -84,11 +104,16 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 		})
 	}
 	turns := normal.Worker.Turns()
+	turns.strict = strict
 	for i := range turns.Len() {
 		name := fmt.Sprintf("crash after response %d", i+1)
 		// A replay takes the next unused turn. If an earlier subtest never
 		// took its turn, this one would crash after the wrong response.
 		if len(turns.taken) != i {
+			if strict {
+				t.Errorf("onceproof: cannot verify %q because an earlier response was skipped", name)
+				continue
+			}
 			t.Run(name, func(sub *testing.T) {
 				sub.Skipf("onceproof: an earlier response was skipped. Run %s without subtest filters.", t.Name())
 			})
@@ -99,6 +124,9 @@ func Check(t *testing.T, label string, start func(t *testing.T, at Point) (Run, 
 			state := run.Worker.State()
 			switch {
 			case state.Missed != "":
+				if strict {
+					t.Fatalf("onceproof: can't crash after the response to %s from a separate goroutine", state.Missed)
+				}
 				t.Skipf("onceproof: can't crash after the response to %s, because the code under test sent the request from a goroutine that it started itself", state.Missed)
 			case !state.Crashed:
 				t.Fatal("onceproof: the code under test doesn't send the same requests in every run, so onceproof can't crash after each of them")

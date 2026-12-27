@@ -45,7 +45,7 @@ func reports(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 	t.Helper()
 
 	var got []string
-	checkFunc(t, setup, func(_ *testing.T, crash string, repeats []effects.Repeat) {
+	checkFunc(t, setup, false, func(_ *testing.T, crash string, repeats []effects.Repeat) {
 		for _, r := range repeats {
 			got = append(got, fmt.Sprintf("%s: %s %d %d", crash, r.Effect, r.Want, r.Got))
 		}

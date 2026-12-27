@@ -29,12 +29,13 @@ type Run struct {
 	// pattern gets an empty 200 OK.
 	Responses *http.ServeMux
 
-	checks   effects.Checks
-	requests *recorder
-	httpLog  effects.RequestLog
-	worker   *crash.Worker
-	counts   map[string]func() int
-	allowed  map[string]bool
+	snapshots effects.Snapshots
+	checks    effects.Checks
+	requests  *recorder
+	httpLog   effects.RequestLog
+	worker    *crash.Worker
+	counts    map[string]func() int
+	allowed   map[string]bool
 }
 
 // Check registers a read-only assertion in setup. It runs after the normal
@@ -45,6 +46,13 @@ func (r *Run) Check(name string, check func() error) {
 }
 
 func (r *Run) checkState() error { return r.checks.Verify() }
+
+// Snapshot reads a stable representation of final state at the end of each
+// successful run. Each replay must match the normal run. Only the name is
+// reported on mismatch. Omit generated IDs and timestamps from the value.
+func (r *Run) Snapshot(name string, read func() (string, error)) {
+	r.snapshots.Add(name, read)
+}
 
 // Count checks something that Client doesn't see, such as rows in a database.
 // count returns how often it has happened so far in this run, and name is what
@@ -59,6 +67,12 @@ func (r *Run) Count(name string, count func() int) {
 // Idempotency-Key have different bodies in one run. It compares bytes, so
 // even a change in JSON whitespace counts. Call it in setup.
 func (r *Run) CheckKeys() { r.httpLog.CheckKeys() }
+
+// TrustKeys declares that the provider honours Idempotency-Key for the
+// entire retry window. Call it in setup with an exact host such as
+// "pay.test" or "pay.test:8443". Host matching ignores case and includes
+// the port. Use IgnoreKeys instead for providers that ignore the header.
+func (r *Run) TrustKeys(host string) { r.httpLog.TrustKeys(host) }
 
 // IgnoreKeys models a provider that ignores Idempotency-Key. Call it in
 // setup with a URL host such as "pay.test" or "pay.test:8443". The host
@@ -102,10 +116,20 @@ func (r *Run) Allow(effect string) {
 func Func(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) {
 	t.Helper()
 
-	checkFunc(t, setup, func(t *testing.T, crash string, repeats []effects.Repeat) {
-		t.Helper()
-		t.Error(effects.Describe(crash, repeats, advice))
-	})
+	checkFunc(t, setup, false, report)
+}
+
+// StrictFunc adds missing-effect, skipped-replay and provider checks to [Func].
+// Declare [Run.TrustKeys] or [Run.IgnoreKeys] for providers whose keys recur.
+// Trusted retries must send byte-identical request bodies.
+func StrictFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) {
+	t.Helper()
+	checkFunc(t, setup, true, report)
+}
+
+func report(t *testing.T, crash string, repeats []effects.Repeat) {
+	t.Helper()
+	t.Error(effects.Describe(crash, repeats, advice))
 }
 
 // advice says how to make each kind of work in a function safe to repeat.
@@ -115,22 +139,24 @@ var advice = []effects.Advice{
 
 // checkFunc reports the work that running the function again repeats, after it
 // finished and after each response.
-func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, report crash.Report) {
+func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool, report crash.Report) {
 	t.Helper()
 
-	crash.Check(t, "%s", func(t *testing.T, at crash.Point) (crash.Run, error) {
+	crash.CheckRuns(t, "%s", strict, func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
-		run, function := prepare(t, setup)
+		run, function := prepareMode(t, setup, strict)
 		run.worker.Start(at.Turns)
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
+		var state map[string]string
 		if err == nil {
+			state, err = run.snapshots.Read()
 			run.httpLog.Log(t)
 			if err := run.checkState(); err != nil {
 				t.Errorf("onceproof: %v", err)
 			}
 		}
 
-		return crash.Run{Worker: run.worker, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
+		return crash.Run{Worker: run.worker, State: state, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
 	}, report)
 }
 
@@ -169,6 +195,11 @@ func untilCrash(ctx context.Context, worker *crash.Worker, function func(context
 func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) (*Run, func(context.Context) error) {
 	t.Helper()
 
+	return prepareMode(t, setup, false)
+}
+
+func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool) (*Run, func(context.Context) error) {
+	t.Helper()
 	responses, worker := http.NewServeMux(), crash.NewWorker("github.com/endritv/onceproof.untilCrash")
 	requests := &recorder{responses: responses, worker: worker}
 	run := &Run{
@@ -179,10 +210,18 @@ func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 		counts:    map[string]func() int{},
 		allowed:   map[string]bool{},
 	}
+	if strict {
+		run.httpLog.Strict()
+	}
 	function := setup(t, run)
 	if function == nil {
 		t.Fatal("onceproof: setup returned no function to test")
 	}
+
+	// A write that seeds a fixture must not consume a simulated timeout.
+	requests.mu.Lock()
+	requests.active = true
+	requests.mu.Unlock()
 
 	return run, function
 }

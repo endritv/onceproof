@@ -21,10 +21,24 @@ import (
 func Concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) {
 	t.Helper()
 
+	concurrent(t, setup, false)
+}
+
+// StrictConcurrent applies the provider and missing-effect checks of [StrictFunc]
+// to [Concurrent]. Both the baseline and the pair must run.
+func StrictConcurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) {
+	t.Helper()
+	concurrent(t, setup, true)
+}
+
+func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool) {
+	t.Helper()
 	var normal map[string]int
+	var baseline map[string]string
+	paired := false
 	check := func(t *testing.T, pair bool) {
 		t.Helper()
-		run, handle := prepare(t, setup)
+		run, handle := prepareMode(t, setup, strict)
 		did, err := effects.During(run.countEffects, func() error {
 			if pair {
 				return deliverTogether(t.Context(), handle)
@@ -38,9 +52,19 @@ func Concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		if err := run.checkState(); err != nil {
 			t.Errorf("onceproof: %v", err)
 		}
+		state, err := run.snapshots.Read()
+		if err != nil {
+			t.Fatalf("onceproof: %v", err)
+		}
 		if !pair {
+			baseline = state
 			normal = did
 			return
+		}
+		paired = true
+		effects.CheckState(t, baseline, state)
+		if strict {
+			effects.CheckMissing(t, normal, did)
 		}
 		for _, r := range effects.Compare(normal, did, run.allowed) {
 			t.Errorf("onceproof: concurrent deliveries repeat work\n  %s   expected %d, got %d", r.Effect, r.Want, r.Got)
@@ -53,24 +77,32 @@ func Concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		return
 	}
 	if normal == nil {
+		if strict {
+			t.Fatal("onceproof: the normal run was skipped or filtered out")
+		}
 		t.Skipf("onceproof: the normal run was skipped or filtered out. Run %s without subtest filters.", t.Name())
 	}
-	t.Run("concurrent deliveries", func(t *testing.T) {
+	passed := t.Run("concurrent deliveries", func(t *testing.T) {
 		t.Helper()
 		check(t, true)
 	})
+	if strict && passed && !paired {
+		t.Error("onceproof: concurrent deliveries were skipped or filtered out")
+	}
 }
 
 func deliverTogether(ctx context.Context, handle func(context.Context) error) error {
 	var ready, workers sync.WaitGroup
 	var errs [2]error
 	start := make(chan struct{})
+	pair := newPair()
 	ready.Add(len(errs))
 	for i := range errs {
 		workers.Go(func() {
+			defer close(pair[i].done)
 			ready.Done()
 			<-start
-			errs[i] = handle(ctx)
+			errs[i] = handle(context.WithValue(ctx, rendezvousKey{}, pair[i]))
 		})
 	}
 	ready.Wait()

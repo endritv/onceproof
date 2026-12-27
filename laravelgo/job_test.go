@@ -14,6 +14,7 @@ import (
 	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
 	"go.laravel.com/db"
+	"go.laravel.com/httpclient"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/queue"
 )
@@ -59,6 +60,10 @@ func chargeOnSecondTry(ctx context.Context, first error) error {
 }
 
 var tasks = map[string]func(ctx context.Context) error{
+	"lost reply": func(ctx context.Context) error {
+		_, err := httpclient.Retry(2).Header("Idempotency-Key", attemptKey(ctx)).Post(ctx, api+"/charges")
+		return err
+	},
 	"no key":      charge,
 	"one try":     charge,
 	"retries for": charge,

@@ -98,7 +98,7 @@ jobs:
           go-version: stable
           cache-dependency-path: "**/go.sum"
       - name: The safe examples pass
-        run: go test -count=1 ./handler ./fixed
+        run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state
       - name: The broken checkout fails for the right reason
         run: |
           if go test -count=1 ./broken > broken.log; then exit 1; fi

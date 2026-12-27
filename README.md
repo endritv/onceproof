@@ -77,12 +77,12 @@ and [job](examples/job) with the fake payment service.
 
 ```bash
 cd examples
-go test -v ./handler ./fixed ./job
+go test -race -v ./handler ./fixed ./job ./state ./timeout ./overlap
 go test -v ./broken  # intentionally fails for the charge and receipt
 ```
 
-Run the parent test when rerunning a failure. A subtest filter that omits
-the normal run or an earlier required response can cause a `SKIP`.
+Run the parent test when rerunning a failure. A subtest filter can omit
+a required replay. Strict mode reports this as a failure.
 
 ## Read the report
 
@@ -110,14 +110,61 @@ Two more things you can do in the setup function:
 Both also work on `run` in plain Go tests. Give custom counters distinct
 names so they cannot mask automatic effects.
 
-## Check provider behavior and final state
+## Choose which failures should stop the test
 
-The following options are available in this checkout after v0.1.0. In
-setup, call them on `run` for Go functions or `app` for Laravel.
+The additional checks below are available on this branch after v0.1.0.
+Replace the entry point and keep the same setup function.
+
+| Scenario | Check for repeats | Also require complete work and explicit provider assumptions |
+| --- | --- | --- |
+| Go handler after a crash | `onceproof.Func` | `onceproof.StrictFunc` |
+| Two deliveries together | `onceproof.Concurrent` | `onceproof.StrictConcurrent` |
+| Queued Laravel job | `laravelgo.Job` | `laravelgo.StrictJob` |
+| Laravel workflow | `laravelgo.Workflow` | `laravelgo.StrictWorkflow` |
+
+Strict checks fail when a replay loses an effect from the normal run. For
+example, a worker can save “started”, charge the card and crash. If the retry
+sees “started” and returns early, the receipt is missing. `Allow` permits
+extra copies only. Strict checks also fail if a required subtest is skipped
+or filtered out, a response cannot be interrupted, or a job allows no retry.
+Run the entire parent test.
+
+Keep effect names and URL slugs stable across runs. Report names omit the
+query and replace numeric, UUID and ULID path segments with `{id}`. Strict
+replays match these names and occurrence counts. Use a separate assertion
+if two orders share a report name and the identity of the order matters.
+
+### Declare what the provider guarantees
+
+In setup, use `run` for Go and `app` for Laravel.
 
 ```go
-run.CheckKeys()
-run.IgnoreKeys("legacy.pay.test")
+run.TrustKeys("api.pay.test")
+run.IgnoreKeys("legacy.pay.test:8443")
+```
+
+- `TrustKeys` means the service deduplicates that operation for the entire
+  retry window. In strict mode, requests that rely on this must have the
+  same body bytes. Even a JSON whitespace change counts.
+- `IgnoreKeys` models a service that ignores the header. The usual rule for
+  identical PUT and DELETE requests still applies. Both settings match
+  an exact URL host, including the port, ignoring case.
+- If a repeated write needs a key to count once and neither policy is set,
+  strict mode fails. The original entry points assume the service honors
+  the key and explain that assumption in `go test -v`. Use `CheckKeys()`
+  to check payload stability with those entry points.
+- Strict Laravel checks count every email attempt unless you call
+  `app.TrustEmailIDs()`. Use it only if your provider deduplicates by email ID.
+
+### Check the outcome as well as the count
+
+A second debit can change a balance without adding another row. Register a
+`Snapshot` to compare the final value in each replay with the normal run.
+
+```go
+run.Snapshot("balance", func() (string, error) {
+    return strconv.Itoa(account.Balance), nil
+})
 run.Check("invoice settled", func() error {
     if !invoice.Paid {
         return errors.New("payment returned but the invoice is still open")
@@ -126,20 +173,47 @@ run.Check("invoice settled", func() error {
 })
 ```
 
-- `CheckKeys` fails on different request body bytes for the same method,
-  target and key within a run. Even JSON formatting changes count.
-- `IgnoreKeys` models a service that ignores the header. Supply the exact
-  host including any port. This takes precedence over `CheckKeys` on that host.
-- `Check` evaluates a read-only assertion after the baseline and each successful
-  replay. Read the current database row inside the callback to verify updates.
-  For example, check that a debit left a balance of 90 even when a worker died
-  after a successful payment response and before saving confirmation.
+Both checks work with either mode. Read the current database row inside
+the callback. Leave timestamps and generated IDs out of the snapshot.
+Mismatch reports print the name only. Keep callback errors safe to log.
+Use `Check` for a condition that must hold even in the normal run. A snapshot
+alone cannot tell you that every run made the same mistake.
 
-For simultaneous deliveries of a Go handler, pass the same setup function
-to `onceproof.Concurrent(t, setup)`. This compares one delivery with two
-goroutines released together. Both share a handler, so use concurrency-safe
-state and fakes. Run with `go test -race`. This mode does not inject crashes
-or explore every possible ordering.
+The [checkout example](examples/state/state_test.go) shows an SDK behind a
+small Go interface and a Laravel workflow that reads a saved order. This
+pattern also works with a wrapper around a generated gRPC client. Inject a
+fake, count its calls with `Count`, and verify their arguments with `Check`.
+The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
+
+### Lose the reply after a successful payment
+
+```go
+run.LoseResponse("POST", "https://api.pay.test/v1/charges")
+```
+
+After setup, the first matching 2xx write runs the fake provider and returns
+a timeout matching `context.DeadlineExceeded`. The caller's context remains
+active. Match the exact URL including its query. Fragments are ignored.
+The test fails if the timeout never fires. No crash is scheduled for a
+reply that never arrived.
+
+The [two payment examples](examples/timeout/timeout_test.go) retry after
+a lost reply. The Laravel job uses `httpclienttest.FailedConnection()` after
+recording the debit. Both check the fake ledger for a single debit because
+even the normal run retries. Remove the key from either example to see two
+debits in that run.
+
+### Force two workers to read before either writes
+
+`Concurrent` and `StrictConcurrent` compare one delivery with two goroutines
+sharing a handler. Use thread-safe state and fakes. A simultaneous start
+can still let one worker finish before the second reads. In the
+[receipt example](examples/overlap/receipt_test.go), `onceproof.Rendezvous(ctx)`
+waits for both workers after the read. It returns immediately in a single
+delivery. Return its error if the other worker exits or the context is
+canceled. Call it in the same order on both workers, without holding a
+lock the other worker needs. Run with `go test -race`. This exercises a
+chosen schedule and does not inject crashes.
 
 ## How it works
 
@@ -149,7 +223,7 @@ After every crash it starts the work again, as a real queue would, and compares
 the result with the normal run.
 
 It compares HTTP requests that change something. For Laravel it also compares
-emails and new database rows. A single nonblank `Idempotency-Key` counts
+emails and new database rows. By default, a single nonblank `Idempotency-Key` counts
 once for the same method and target, including the query. URL fragments
 stay on the client. Unkeyed PUT and DELETE requests with the same target
 and body count once. Verbose output shows HTTP write attempts and counted
@@ -162,10 +236,11 @@ The crash is simulated, so the test suite also kills real worker processes with
 
 - Calls that don't go through `run.Client` or Laravel's HTTP client, unless you
   add them with `Count`
-- Database updates or missing writes unless checked with `Check`
+- Database updates unless you select state with `Snapshot` or `Check`
+- Work missing even in the normal run, unless you assert it with `Check`
 - A crash between two database writes
 - A crash after a request sent from a goroutine your code started itself. The
-  test shows this as `SKIP`.
+  test shows this as `SKIP` by default and fails in strict mode.
 - The timeout of a workflow that waits, because every wait needs an answer
 - Code that your test doesn't reach
 

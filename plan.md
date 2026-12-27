@@ -101,7 +101,7 @@ Provider-specific key expiration and adapters for gRPC or a particular SDK
 need concrete service contracts and demand. In the meantime use Count for
 external effects and Check for application invariants.
 
-## Validation results
+## Validation results at 35c8647
 
 Linux amd64, Go 1.27.5 and SQLite were used for the 19 consumer checks.
 All observations matched the expected outcomes for both versions. The branch corrected six false-negative cases and six
@@ -129,3 +129,91 @@ A changed warning format may restore the verbose stack. A regression test
 checks this behavior. Concurrent releases two handlers together and cannot
 guarantee a specific schedule. A lost response is modeled by stopping the
 worker before it acts on the response. The test never opens a payment socket.
+
+## Second iteration from 35c8647
+
+The branch already checks changed key payloads on request, lets a host ignore
+keys, runs final assertions, compares concurrent deliveries, logs attempt
+counts, and includes a job example and release consumer CI. Keep those APIs.
+
+A baseline probe passed with a missing SDK receipt and a balance of 80 instead
+of 90. A Laravel job also passed when the first attempt charged the customer
+and the second skipped the receipt. Neither probe opened a network socket.
+
+1. Add strict entry points for functions, concurrent deliveries, jobs and
+   workflows. Require a host policy before trusting keys, check payloads,
+   compare effects in both directions and fail on missing replay coverage.
+   Preserve existing calls and explain unconfirmed key assumptions in verbose
+   logs. Exercise stable and unsafe controls and deliberate Allow exceptions.
+2. Compare named final-state snapshots against the baseline without printing
+   their values. Exercise a persisted partial write, an update and an SDK
+   effect. Keep Check for application-specific predicates.
+3. Simulate a timeout after a fake successful write so application retry code
+   runs. Show lost acknowledgements in both clients. Coordinate two Go workers
+   at a chosen point without sleeps and fail cleanly if a participant exits.
+4. Run public consumer examples, full race suites, vet, lint and tidy. Pin the
+   adapter to a verified core commit. Keep gRPC transport support deferred
+   until a concrete service needs it. Use a fake client, Count and snapshots
+   for SDK behavior without pulling new dependencies into the core.
+
+### Reproduce the strict checks
+
+For a standalone consumer of this iteration, install the adapter revision
+below. Its module file pins core to `96b9c5a27a19`. A plain Go project can
+install that core revision alone. These revisions are newer than v0.1.0.
+
+```bash
+go get github.com/endritv/onceproof/laravelgo@1565229ee192
+```
+
+These commands intentionally fail on the unsafe handlers. Run from the
+repository root with Go 1.27 or newer. Drop the environment settings to
+run the regression tests that verify each diagnostic and its safe control.
+
+```bash
+ONCEPROOF_STRICT=lost go test -count=1 -v -run '^TestStrictDeliveries$' .
+ONCEPROOF_STRICT=unknown go test -count=1 -v -run '^TestStrictDeliveries$' .
+GOMAXPROCS=1 ONCEPROOF_DOUBLE_RECEIPT=1 go test -count=1 -v -run '^TestRendezvousDoubleReceipt$' .
+(cd laravelgo && ONCEPROOF_STRICT_LARAVEL='job partial' go test -count=1 -v -run '^TestStrictLaravel$' .)
+(cd laravelgo && ONCEPROOF_STRICT_LARAVEL='workflow partial' go test -count=1 -v -run '^TestStrictLaravel$' .)
+```
+
+| Scenario | Expected diagnostic or control |
+| --- | --- |
+| Go saves “started”, then loses the payment response | Missing SDK receipt (1 expected, 0 observed) and a different balance snapshot |
+| Undeclared payment provider | Declare `TrustKeys` or `IgnoreKeys` before relying on a repeated key |
+| Two workers read an unclaimed receipt | Two receipts even on one CPU. The atomic claim in the overlap example sends one |
+| A Laravel job or workflow treats “started” as complete | Missing receipt POST and a different payment status. Resuming the operation leaves the row paid |
+| Connection fails on a write before a read | Zero delivered write responses. With a successful HTTP retry, exactly one response is eligible for a crash |
+| Lost reply, successful retry, worker killed, job retried | Three requests and one keyed charge in both the simulation and a separate SQLite worker killed by SIGKILL |
+
+Run the passing examples and the process comparison separately.
+
+```bash
+(cd examples && go test -race -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state)
+(cd laravelgo && go test -count=1 -v -run 'TestKilledWorker/job:_lost_reply|TestRetryLostReplyBeforeCrash' .)
+```
+
+### Second iteration results and limits
+
+Go 1.27.5 on Linux amd64 with Laravel Go 0.5.0 and SQLite passed the race
+suites with 90.3% core and 87.7% adapter statement coverage. All six safe
+examples passed. The broken checkout still reported two charges and two
+emails. All 19 earlier consumer observations matched the checkout's expected
+results. Formatting, vet, lint, module tidiness and workflow syntax passed.
+
+The unsafe receipt check passed 100 times on one CPU using the start gate
+alone. With a rendezvous after both reads it exposed the duplicate in all
+100 runs. In both timeout examples, removing the key produced two fake
+debits even in the normal run. Restoring the key produced one. The consumer
+probes ran with network sockets blocked. The killed-worker test used only
+a local test server.
+
+Keep application invariants for errors shared by every run. Snapshot only
+stable values. A captured HTTP request cannot verify remote key retention,
+and a rendezvous covers only the selected schedule. The next candidate for
+a separate adapter is a unary RPC client with a concrete retry contract.
+Require a fake server test for response loss and request identity before
+adding a transport dependency. Streaming retries, arbitrary database
+instruction boundaries and multi-connection contention remain outside
+these tests. macOS, PostgreSQL, MySQL and hosted CI were not exercised here.

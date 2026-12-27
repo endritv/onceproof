@@ -2,6 +2,7 @@ package onceproof
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +19,11 @@ type recorder struct {
 	responses *http.ServeMux
 	worker    *crash.Worker
 
-	// mu guards sent, because a function can send requests at the same time.
-	mu   sync.Mutex
-	sent []effects.Request
+	// mu guards the fields below, because a function can send requests at the same time.
+	mu     sync.Mutex
+	sent   []effects.Request
+	active bool
+	losses []*responseLoss
 }
 
 // RoundTrip records the request and returns its stubbed response, unless the
@@ -70,6 +73,10 @@ func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	response := answer.Result()
 	response.Request = request
 	if sent.Changes() {
+		if response.StatusCode >= 200 && response.StatusCode < 300 && r.lose(sent.Method, sent.URL) {
+			_ = response.Body.Close()
+			return nil, context.DeadlineExceeded
+		}
 		r.worker.Responded(sent.Name())
 	}
 

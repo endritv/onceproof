@@ -48,6 +48,15 @@ func Job(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *larave
 	check(t, queuedJobs, newClient, setup, queuedJobs.report)
 }
 
+// StrictJob applies the checks of [StrictWorkflow] to a queued job.
+// A job that cannot retry fails the check.
+func StrictJob(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any) {
+	t.Helper()
+	k := queuedJobs
+	k.strict = true
+	check(t, k, newClient, setup, k.report)
+}
+
 // runsAgain reports whether Laravel runs the job again after a crash, which
 // uses up one try and counts as one error.
 func runsAgain(job any) bool {
