@@ -9,6 +9,9 @@ minor version may change the API.
   a blank name or a nil callback. Previously a second registration could
   silently hide a duplicate effect and a nil callback could panic. Register
   each counter once on the setup goroutine.
+- The Laravel Go adapter applies the same checks to `App.Count` for queued
+  jobs and workflows. It moves from v0.2.0 to v0.2.2 to match the fixed
+  core dependency. Its Go and Laravel Go minimums are unchanged.
 
 ## 0.2.1 (2026-12-27)
 

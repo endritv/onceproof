@@ -70,15 +70,15 @@ from the operation ID. A constant key shared across orders is unsafe.
 ### Laravel Go job and workflow with Go 1.27 or newer
 
 **In an existing app**, use the project's test client and database driver.
-If the adapter is missing, run `go get github.com/endritv/onceproof/laravelgo@v0.2.0`.
+If the adapter is missing, run `go get github.com/endritv/onceproof/laravelgo@v0.2.2`.
 Compare `go list -m go.laravel.com` before and after the install and review
 `go.mod` and `go.sum`. SQLite belongs to the framework module. Pinning its
 package to an older version can downgrade the whole app.
 
 **Only in a new disposable module**, run
-`go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
-This selects core v0.2.0 and Laravel Go v0.5.0. Use a current patch of Go 1.27 or newer. Save the demo as
-`delivery_test.go`.
+`go get github.com/endritv/onceproof/laravelgo@v0.2.2 go.laravel.com/db/sqlite@v0.5.0`.
+This selects core v0.2.2 and Laravel Go v0.5.0. Use a current patch of Go
+1.27 or newer. Save the demo as `delivery_test.go`.
 
 ```go
 package retry
@@ -162,8 +162,10 @@ registered job or workflow. For `StrictJob`, the job options must allow
   guarantee. Fakes receive every attempt and cannot verify a live contract.
 - Counts can miss a bad baseline or an update to an existing row. Use
   `Check` to assert the required outcome even in the normal run and
-  `Snapshot` to compare selected saved values across runs. Use `Count` with
-  a distinct name for an injected SDK fake. No automatic SDK interception
-  or crash between arbitrary database writes is provided.
+  `Snapshot` to compare selected saved values across runs. Register `Count` once per
+  fake effect on the setup goroutine. Both modules reject duplicate names,
+  blank names and nil callbacks in v0.2.2. Older versions can silently hide
+  an effect. No automatic SDK interception or crash between arbitrary
+  database writes is provided.
 - Report the command, crash point, unsafe result, corrected result and any
   assumptions. A passing test covers only the exercised paths.
