@@ -31,6 +31,46 @@ The [fixed checkout](examples/fixed/checkout.go) reuses each step's key on
 retry. The fakes still receive every attempt. onceproof counts one effect
 per key, assuming the providers honor those keys.
 
+## When to use onceproof
+
+For one known failure, a table-driven Go test is often enough. For example,
+make a database write fail and assert that the transaction rolls back.
+
+Now consider a worker that charges an order and sends a receipt. You or a
+coding agent can write a test for each point where the worker could stop.
+What happens when someone adds a shipping request? A fixed table still
+checks the original cases. When onceproof observes the third HTTP write
+through the test client, it adds a replay after that response. You still
+decide what a correct shipment looks like.
+
+| What could go wrong? | Failure to exercise | What to check | Runnable example |
+|---|---|---|---|
+| Customer charged twice | Stop after the charge response, before saving `paid` | `Workflow` reports the extra charge on retry | [Broken](examples/broken/checkout.go) and [fixed](examples/fixed/checkout.go) checkout |
+| Provider ignores the key or the retry generates a new one | Redeliver the same order | Use `IgnoreKeys` if the provider does no deduplication. A fresh key counts as another charge. Use `CheckKeys` for a changed body under the same key. | [Job policies](laravelgo/key_policy_test.go) and [workflow keys](laravelgo/workflow_test.go) |
+| Receipt missing or payment stuck at `started` | Resume a partially processed order | `StrictFunc` checks missing work. `Check` verifies the receipt and `Snapshot` compares the final status. | [Order state](examples/state/state_test.go) |
+| Charge succeeded but the reply was lost | Use `LoseResponse` to return a timeout after the fake accepts the write | Check the provider ledger for one debit, even on the normal run | [Lost payment reply](examples/timeout/timeout_test.go) |
+| Two workers both see an unsent receipt | Use `Concurrent` and `Rendezvous` to align the reads | `Count` should see one send after both workers finish | [Overlapping deliveries](examples/overlap/receipt_test.go) |
+| Retry hits the wrong region | Change the query on retry under an allowed repeat | `Check` the fake's actual targets. The report name omits the query. | [Cache invalidation](contract_test.go) |
+
+Run these from the repository root with Go 1.27.1 or newer. Leave
+`ONCEPROOF_DATABASE` unset to use disposable SQLite. The regression tests
+pass when the unsafe cases fail for the expected reason.
+
+```sh
+go -C examples test -race -count=1 -v ./state ./timeout ./overlap
+go -C laravelgo test -count=1 -v -run '^TestJobKeyPolicy$|^TestWorkflowReportsRepeats$/^new_key_each_try$' .
+go test -count=1 -v -run '^TestAllowedInvalidation$' .
+```
+
+For a missing-receipt experiment, change the early return in
+[`checkout`](examples/state/state_test.go) from `*status == "paid"` to
+`*status != "new"` in a disposable copy. Run
+`go -C examples test -count=1 -v -run '^TestCheckout$' ./state`.
+The first charge response interrupts the worker while the order is
+`started`. The retry returns early. Look for `SDK receipt   expected 1, got 0`
+and `Snapshot("order") differs`. Restore the original guard and rerun to
+see the test pass.
+
 ## Use onceproof with Codex or Claude Code
 
 Use the [onceproof skill](skills/onceproof/SKILL.md) when a Go handler,
@@ -67,6 +107,10 @@ For plain Go, install the core module with Go 1.25 or newer.
 ```bash
 go get github.com/endritv/onceproof@v0.2.2
 ```
+
+To try the [core v1 release candidate](https://github.com/endritv/onceproof/releases/tag/v1.0.0-rc.1),
+use `go get github.com/endritv/onceproof@v1.0.0-rc.1` instead. The import
+path is unchanged. The Laravel Go adapter has its own release cycle.
 
 For Laravel Go, use Go 1.27.1 or newer. In an existing
 application, install just the adapter and check the selected versions.
@@ -284,10 +328,11 @@ chosen schedule and does not inject crashes.
 
 ## How it works
 
-onceproof runs your code once to see what it normally does. Then it runs it
-again with a crash after each step, and with a crash right after each response.
-After every crash it starts the work again, as a real queue would, and compares
-the result with the normal run.
+Crash tests run the work once to establish a baseline. They replay it after
+the function or job finishes, or at workflow step boundaries, and after
+observed HTTP write responses. Each replay starts with fresh setup and
+keeps that run's state across attempts. The tests compare the result with
+the baseline. Counting a custom effect does not add a crash point inside it.
 
 It compares HTTP requests that change something. For Laravel it also compares
 emails and new database rows. By default, a single nonblank `Idempotency-Key` counts
@@ -318,7 +363,7 @@ See [the regression plan](plan.md) for reproducible v0.1.0 edge cases.
 
 ## Status
 
-Both modules are pre-v1. The [compatibility contract](CONTRACT.md) explains
+Core v1 is in release candidate testing. The [compatibility contract](CONTRACT.md) explains
 what normal and strict tests check, how requests are counted and when to
 verify business state separately. Even a strict test can miss a request
 sent to the wrong numeric ID if the normalized name and count stay the same.
