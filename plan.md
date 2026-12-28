@@ -45,7 +45,7 @@ compilation error, panic or skipped test cannot satisfy a negative test.
 
 ## Reproducing the results
 
-Run these from the repository root on Linux with Go 1.27+, Bash and strace.
+Run these from the repository root on Linux with Go 1.27.1+, Bash and strace.
 The first command downloads the published dependencies into the configured
 Go cache. The second uses the local modules from this checkout.
 
@@ -167,7 +167,7 @@ go get github.com/endritv/onceproof/laravelgo@1565229ee192
 ```
 
 These commands intentionally fail on the unsafe handlers. Run from the
-repository root with Go 1.27 or newer. Drop the environment settings to
+repository root with Go 1.27.1 or newer. Drop the environment settings to
 run the regression tests that verify each diagnostic and its safe control.
 
 ```bash

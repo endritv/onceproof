@@ -26,9 +26,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        go: ["1.27.0", stable]
+        go: [stable]
         module: [".", laravelgo]
         include:
+          - { os: ubuntu-latest, module: ".", go: "1.27.0" }
+          - { os: ubuntu-latest, module: laravelgo, go: "1.27.1" }
           - { os: ubuntu-latest, module: ".", go: "1.25.0" }
           - { os: ubuntu-latest, module: ".", go: "1.25.x" }
           - { os: ubuntu-latest, module: ".", go: "1.26.x" }
@@ -70,16 +72,16 @@ jobs:
         env:
           GOCACHE: ${{ runner.temp }}/build-core-stable
           GOMODCACHE: ${{ runner.temp }}/modules-core-stable
-      - name: laravelgo on macOS, Go 1.27.0
+      - name: laravelgo on macOS, Go 1.27.1
         if: ${{ !cancelled() }}
         timeout-minutes: 20
         uses: ./.github/actions/test-module
         with:
           module: "laravelgo"
-          go-version: "1.27.0"
+          go-version: "1.27.1"
         env:
-          GOCACHE: ${{ runner.temp }}/build-laravelgo-1.27.0
-          GOMODCACHE: ${{ runner.temp }}/modules-laravelgo-1.27.0
+          GOCACHE: ${{ runner.temp }}/build-laravelgo-1.27.1
+          GOMODCACHE: ${{ runner.temp }}/modules-laravelgo-1.27.1
       - name: laravelgo on macOS, Go stable
         if: ${{ !cancelled() }}
         timeout-minutes: 20

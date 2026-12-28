@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux, Go 1.27+, strace. Run from anywhere in a checkout.
+# Linux, Go 1.27.1+, strace. Run from anywhere in a checkout.
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:-local}
