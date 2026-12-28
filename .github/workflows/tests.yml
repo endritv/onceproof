@@ -159,7 +159,7 @@ jobs:
             examples/go.mod
             examples/go.sum
       - name: The safe examples pass
-        run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state
+        run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay
       - name: The broken checkout fails for the right reason
         run: |
           if go test -count=1 ./broken > broken.log; then exit 1; fi

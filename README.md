@@ -43,6 +43,10 @@ checks the original cases. When onceproof observes the third HTTP write
 through the test client, it adds a replay after that response. You still
 decide what a correct shipment looks like.
 
+[Run both tests on the same checkout](examples/replay). They share a fake
+provider and a final ledger check. Add the missing shipment case to the
+manual table and both tests catch the duplicate.
+
 | What could go wrong? | Failure to exercise | What to check | Runnable example |
 |---|---|---|---|
 | Customer charged twice | Stop after the charge response, before saving `paid` | `Workflow` reports the extra charge on retry | [Broken](examples/broken/checkout.go) and [fixed](examples/fixed/checkout.go) checkout |
@@ -57,7 +61,7 @@ Run these from the repository root with Go 1.27.1 or newer. Leave
 pass when the unsafe cases fail for the expected reason.
 
 ```sh
-go -C examples test -race -count=1 -v ./state ./timeout ./overlap
+go -C examples test -race -count=1 -v ./replay ./state ./timeout ./overlap
 go -C laravelgo test -count=1 -v -run '^TestJobKeyPolicy$|^TestWorkflowReportsRepeats$/^new_key_each_try$' .
 go test -count=1 -v -run '^TestAllowedInvalidation$' .
 ```
