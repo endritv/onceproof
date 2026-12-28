@@ -73,7 +73,7 @@ application, install just the adapter and check the selected versions.
 
 ```bash
 go list -m go.laravel.com
-go get github.com/endritv/onceproof/laravelgo@v0.2.0
+go get github.com/endritv/onceproof/laravelgo@v0.2.2
 go list -m go.laravel.com github.com/endritv/onceproof/laravelgo github.com/endritv/onceproof
 ```
 
@@ -81,11 +81,10 @@ Review the changes to `go.mod` and `go.sum`. The SQLite driver is part of
 `go.laravel.com`. Pinning the driver to v0.5.0 in a v0.6.0 app downgrades
 the entire framework. Reserve that pin for the [standalone skill demo](skills/onceproof/SKILL.md).
 
-The adapter selects core v0.2.0 in a new module. You can also run the
-plain Go install command to upgrade core to v0.2.2. This updates
-`Run.Count` only. Use distinct, nonblank names and non-nil callbacks with
-`App.Count` to avoid masking an effect in adapter v0.2.0. The adapter and the
-`examples` module still need Go 1.27 because they use Laravel Go v0.5.0.
+The adapter selects core v0.2.2 in a new module. Upgrade the adapter as
+well as core to get the counter registration fix for Laravel Go jobs and
+workflows. The adapter and the `examples` module still require Go 1.27
+because they use Laravel Go v0.5.0.
 
 For security updates, use the latest patch of a
 [supported Go release](https://go.dev/doc/devel/release#policy). Go 1.25
@@ -244,8 +243,9 @@ The [checkout example](examples/state/state_test.go) shows an SDK behind a
 small Go interface and a Laravel workflow that reads a saved order. This
 pattern also works with a wrapper around a generated gRPC client. Inject a
 fake, count its calls with `Count`, and verify their arguments with `Check`.
-Register each counter once on the setup goroutine. In core v0.2.2,
-`Run.Count` fails setup for duplicate or blank names and nil callbacks.
+Register each counter once on the setup goroutine. Starting in v0.2.2,
+`Run.Count` and `App.Count` fail setup for duplicate or blank names and nil
+callbacks. If two helpers track one effect, register a single callback.
 The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
 
 ### Lose the reply after a successful payment
