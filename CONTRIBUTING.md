@@ -3,8 +3,10 @@
 Bug reports and small fixes are welcome. Please open an issue before a larger
 change, so we can agree on it first.
 
-The repository has three modules: the core at the top, `laravelgo`, and
-`examples`. Run the checks in the module you changed:
+The core, `laravelgo` and `examples` are separate Go modules. The `tools`
+module pins the API comparison tool. See [the retry contract](CONTRACT.md)
+for the regression matrix and compatibility checks. Run these checks in
+the module you changed.
 
 ```bash
 go test -race ./...

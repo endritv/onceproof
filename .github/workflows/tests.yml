@@ -188,6 +188,10 @@ jobs:
             ${{ matrix.module }}/go.mod
             ${{ matrix.module }}/go.sum
             .github/workflows/tests.yml
+            tools/go.sum
+      - name: Compare public APIs with published modules
+        if: matrix.module == '.'
+        run: bash tools/check-api.sh
       - name: Formatting
         run: |
           unformatted=$(gofmt -l .)
