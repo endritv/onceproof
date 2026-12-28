@@ -17,7 +17,6 @@ import (
 	"go.laravel.com/queue"
 )
 
-// queuedJobs is how [Job] runs its work.
 var queuedJobs = kind{
 	label:     "%s",
 	key:       "string(queue.AttemptOf(ctx).ID())",

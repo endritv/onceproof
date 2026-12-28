@@ -18,7 +18,6 @@ import (
 // advance.
 const maxAdvances = 1000
 
-// workflows is how [Workflow] runs its work.
 var workflows = kind{
 	label:     "the step %q",
 	key:       "workflow.CurrentStep(ctx).Key",
