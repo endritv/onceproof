@@ -67,7 +67,7 @@ this example and rerun. Expect `POST https://pay.test/charges` with
 application, call its handler inside the returned function and derive the key
 from the operation ID. A constant key shared across orders is unsafe.
 
-### Laravel Go job and workflow with Go 1.27 or newer
+### Laravel Go job and workflow with Go 1.27.1 or newer
 
 **In an existing app**, use the project's test client and database driver.
 If the adapter is missing, run `go get github.com/endritv/onceproof/laravelgo@v0.2.2`.
@@ -77,8 +77,10 @@ package to an older version can downgrade the whole app.
 
 **Only in a new disposable module**, run
 `go get github.com/endritv/onceproof/laravelgo@v0.2.2 go.laravel.com/db/sqlite@v0.5.0`.
-This selects core v0.2.2 and Laravel Go v0.5.0. Use a current patch of Go
-1.27 or newer. Save the demo as `delivery_test.go`.
+This selects core v0.2.2 and Laravel Go v0.5.0. The published adapter
+declares Go 1.27. Use Go 1.27.1 or newer to avoid a
+[`database/sql` deadlock](https://github.com/golang/go/issues/81151)
+in 1.27.0. Save the demo as `delivery_test.go`.
 
 ```go
 package retry

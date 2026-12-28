@@ -1,6 +1,6 @@
 module github.com/endritv/onceproof/laravelgo
 
-go 1.27
+go 1.27.1
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -52,7 +52,7 @@ require (
 )
 
 require (
-	github.com/endritv/onceproof v0.2.2
+	github.com/endritv/onceproof v0.2.3-0.20261228052728-9a77f0198150
 	go.laravel.com v0.5.0
 )
 

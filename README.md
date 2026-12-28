@@ -15,7 +15,7 @@ It works with any Go function, and with workflows and queued jobs in
 
 ## Try a crash
 
-With Go 1.27 or newer, run these commands one at a time. The examples
+With Go 1.27.1 or newer, run these commands one at a time. The examples
 use a fake payment service, fake mail and in-memory SQLite.
 
 ```bash
@@ -68,7 +68,7 @@ For plain Go, install the core module with Go 1.25 or newer.
 go get github.com/endritv/onceproof@v0.2.2
 ```
 
-For Laravel Go, use a current patch of Go 1.27 or newer. In an existing
+For Laravel Go, use Go 1.27.1 or newer. In an existing
 application, install just the adapter and check the selected versions.
 
 ```bash
@@ -83,8 +83,12 @@ the entire framework. Reserve that pin for the [standalone skill demo](skills/on
 
 The adapter selects core v0.2.2 in a new module. Upgrade the adapter as
 well as core to get the counter registration fix for Laravel Go jobs and
-workflows. The adapter and the `examples` module still require Go 1.27
-because they use Laravel Go v0.5.0.
+workflows.
+
+The published adapter v0.2.2 declares Go 1.27. Go 1.27.0 can
+[deadlock in `database/sql`](https://github.com/golang/go/issues/81151)
+when rows are read and closed concurrently. The adapter on `main` and the
+checkout examples require Go 1.27.1 or newer. Core still supports Go 1.25.
 
 For security updates, use the latest patch of a
 [supported Go release](https://go.dev/doc/devel/release#policy). Go 1.25
