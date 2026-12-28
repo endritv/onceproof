@@ -28,7 +28,7 @@ Use the project's existing dependencies when possible.
 
 ### Go function with Go 1.25 or newer
 
-Run `go get github.com/endritv/onceproof@v0.2.1`. Save as `charge_test.go`.
+Run `go get github.com/endritv/onceproof@v0.2.2`. Save as `charge_test.go`.
 
 ```go
 package retry
@@ -77,8 +77,7 @@ package to an older version can downgrade the whole app.
 
 **Only in a new disposable module**, run
 `go get github.com/endritv/onceproof/laravelgo@v0.2.0 go.laravel.com/db/sqlite@v0.5.0`.
-This selects core v0.2.0 and Laravel Go v0.5.0. The adapter also works with
-core v0.2.1. Use a current patch of Go 1.27 or newer. Save the demo as
+This selects core v0.2.0 and Laravel Go v0.5.0. Use a current patch of Go 1.27 or newer. Save the demo as
 `delivery_test.go`.
 
 ```go

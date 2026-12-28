@@ -3,6 +3,13 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
+## 0.2.2 (2026-12-28)
+
+- Core now fails test setup when `Run.Count` receives a duplicate name,
+  a blank name or a nil callback. Previously a second registration could
+  silently hide a duplicate effect and a nil callback could panic. Register
+  each counter once on the setup goroutine.
+
 ## 0.2.1 (2026-12-27)
 
 - Lower the minimum Go version for the core module to 1.25. The Laravel Go
