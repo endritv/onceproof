@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endritv/onceproof/internal/probe"
+
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/httpclient"
@@ -133,18 +135,18 @@ func TestKilledWorker(t *testing.T) {
 			defer server.Close()
 
 			file := filepath.Join(t.TempDir(), "app.sqlite")
-			work := func(kill string) ([]byte, error) {
-				cmd := exec.Command(os.Args[0], "-test.run=^TestWorkerProcess$", "-test.v")
-				cmd.Env = append(os.Environ(), "ONCEPROOF_DB="+file, "ONCEPROOF_API="+server.URL, "ONCEPROOF_SCENARIO="+test.scenario, "ONCEPROOF_KILL="+kill)
-
-				return cmd.CombinedOutput()
+			work := func(kill string) (string, error) {
+				return probe.Process(t, time.Minute, "^TestWorkerProcess$", []string{
+					"ONCEPROOF_DB=" + file, "ONCEPROOF_API=" + server.URL,
+					"ONCEPROOF_SCENARIO=" + test.scenario, "ONCEPROOF_KILL=" + kill,
+				})
 			}
 			out, err := work(test.kill)
 			exit, ok := errors.AsType[*exec.ExitError](err)
 			if !ok || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 				t.Fatalf("the first worker wasn't killed: %v\n%s", err, out)
 			}
-			if out, err := work(""); err != nil {
+			if out, err := work(""); err != nil || !strings.Contains(out, "--- PASS: TestWorkerProcess") {
 				t.Fatalf("the second worker failed: %v\n%s", err, out)
 			}
 

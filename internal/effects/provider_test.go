@@ -3,9 +3,11 @@ package effects
 import (
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/endritv/onceproof/internal/probe"
 )
 
 func keyedWrite() Request {
@@ -30,11 +32,10 @@ func TestProviderWarning(t *testing.T) {
 		log.Log(t)
 		return
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.v", "-test.run=^TestProviderWarning$", "-test.gocoverdir="+os.Getenv("GOCOVERDIR"))
-	cmd.Env = append(os.Environ(), "ONCEPROOF_WARN=1")
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "assuming") || !strings.Contains(string(out), "TrustKeys") ||
-		!strings.Contains(string(out), "IgnoreKeys") || strings.Contains(string(out), "private-") {
+	out, err := probe.Run(t, 10*time.Second, "^TestProviderWarning$", "ONCEPROOF_WARN=1")
+
+	if err != nil || !strings.Contains(out, "assuming") || !strings.Contains(out, "TrustKeys") ||
+		!strings.Contains(out, "IgnoreKeys") || strings.Contains(out, "private-") {
 		t.Fatalf("expected a safe, actionable warning, got %v\n%s", err, out)
 	}
 }

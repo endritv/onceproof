@@ -35,7 +35,7 @@ func TestRendezvousDoubleReceipt(t *testing.T) {
 	}
 
 	t.Setenv("GOMAXPROCS", "1")
-	out, err := runProbe(t, "^TestRendezvousDoubleReceipt$", "ONCEPROOF_DOUBLE_RECEIPT=1", "-test.timeout=10s")
+	out, err := runProbe(t, "^TestRendezvousDoubleReceipt$", "ONCEPROOF_DOUBLE_RECEIPT=1")
 	if err == nil || !strings.Contains(out, "receipt   expected 1, got 2") ||
 		!strings.Contains(out, "--- PASS: TestRendezvousDoubleReceipt/normal_run") {
 		t.Fatalf("expected a duplicate only on concurrent delivery, got %v\n%s", err, out)

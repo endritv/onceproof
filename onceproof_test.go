@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/probe"
 )
 
 const charges = "https://pay.test/charges"
@@ -311,8 +314,19 @@ func TestFuncFailsTheTest(t *testing.T) {
 		"no function":                {"--- FAIL: TestFuncFailsTheTest/normal_run", "setup returned no function"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, err := runProbe(t, "^TestFuncFailsTheTest$", "ONCEPROOF_SETUP="+name)
-			if strings.Contains(out, "panic:") != strings.HasPrefix(name, "panics") {
+			const pattern = "^TestFuncFailsTheTest$"
+			setting := "ONCEPROOF_SETUP=" + name
+			if strings.HasPrefix(name, "panics") {
+				out, err := probe.Process(t, 10*time.Second, pattern, []string{setting})
+
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(out, want[0]) {
+					t.Fatalf("expected the handler's own panic, got %v\n%s", err, out)
+				}
+				return
+			}
+			out, err := runProbe(t, pattern, setting)
+			if strings.Contains(out, "panic:") {
 				t.Fatalf("unexpected panic outcome for %q\n%s", name, out)
 			}
 			if passed := name == "own goroutine" || name == "no work"; (err == nil) != passed {
