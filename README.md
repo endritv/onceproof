@@ -300,6 +300,25 @@ Register each counter once on the setup goroutine. Starting in v0.2.2,
 callbacks. If two helpers track one effect, register a single callback.
 The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
 
+### Stop a relay after the broker accepts a message
+
+**Prototype in this checkout only.** The [outbox example](examples/outbox)
+shows a relay that marks a row sent after publishing it. A retry after the
+relay returns looks safe. A retry just before it marks the row can publish
+the event twice.
+
+```go
+// In StrictFunc setup, give the fake a hook to call after it commits.
+broker.accepted = run.Boundary("published")
+run.Count("broker events", func() int { return len(broker.committed) })
+```
+
+Call the hook inline before the fake returns success. Each observed call
+gets its own crash replay. Check the IDs and final row separately with
+`run.Check`. The example includes a manual test for a lost acknowledgement
+that returns an error to the caller. A simulated crash interrupts the caller
+before it can handle an error.
+
 ### Lose the reply after a successful payment
 
 ```go
@@ -354,7 +373,7 @@ The crash is simulated, so the test suite also kills real worker processes with
   add them with `Count`
 - Database updates unless you select state with `Snapshot` or `Check`
 - Work missing even in the normal run, unless you assert it with `Check`
-- A crash between two database writes
+- A crash between database writes without an explicit boundary in a test wrapper
 - A crash after a request sent from a goroutine your code started itself. The
   test shows this as `SKIP` by default and fails in strict mode.
 - The timeout of a workflow that waits, because every wait needs an answer

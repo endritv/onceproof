@@ -39,6 +39,9 @@ func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 	check := func(t *testing.T, pair bool) {
 		t.Helper()
 		run, handle := prepareMode(t, setup, strict)
+		if len(run.boundaries.hits) != 0 {
+			t.Fatal("onceproof: Boundary requires Func or StrictFunc, concurrent deliveries do not simulate crashes")
+		}
 		did, err := effects.During(run.countEffects, func() error {
 			if pair {
 				return deliverTogether(t.Context(), handle)

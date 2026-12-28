@@ -124,6 +124,38 @@ See `TestStrictEmailIDsAcrossSentAndQueuedReceipts`.
   skips that replay and strict mode fails. A pass covers only the paths and
   schedules exercised.
 
+### Prototype in this checkout only
+
+`Run.Boundary` is under review for plain Go. It is absent from v0.2.2 and
+v1.0.0-rc.1. In `Func` or `StrictFunc` setup, register one hook per operation.
+Use a short, nonsecret name matching `[a-zA-Z0-9][a-zA-Z0-9_-]*`. Call the
+hook directly on the handler goroutine after a fake accepts an operation or a
+wrapper successfully commits, before acknowledging it. An error or cancellation
+before acceptance should return without calling it. Cancellation after acceptance
+doesn't undo a commit. Keep the hook at the point of acceptance.
+
+Each call in the normal delivery schedules a fresh replay, numbered per name.
+Only the selected occurrence interrupts the first delivery. The retry runs
+without another interruption. HTTP response numbers are independent.
+Both modes reject duplicate, invalid, late and unobserved baseline registrations,
+wrong-goroutine calls, swallowed crashes and unreachable targets. Concurrent
+tests reject registration. Strict runs also require the same named registrations
+and sequence up to interruption, and fail on a filtered replay. There is no
+combined ordering check across HTTP and named calls.
+
+During panic unwinding, a deferred cleanup can replace a simulated crash with
+its own panic. The core now propagates that failure for both HTTP and named
+interruptions. See `TestBoundaryDoesNotHideCleanupFailure`.
+
+The hook adds no effect or deduplication policy. A strict run with a boundary
+and no counts, HTTP writes, checks or snapshots fails. An unrelated count can
+still miss the duplicate. Assert accepted work and final state independently,
+as in the [broker example](examples/outbox).
+The hook cannot intercept arbitrary code, model background commits, or deliver a
+broker error. The existing fixture lifetime applies. See
+`TestBoundaryReplaysEachOccurrenceAlongsideHTTP`, `TestBoundaryDiagnostics`
+and the core Unix `TestKilledWorker`.
+
 ## Version boundaries
 
 The adapter stays pre-v1. It shares core internals and retains the embedded

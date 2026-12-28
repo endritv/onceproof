@@ -30,14 +30,15 @@ type Run struct {
 	// pattern gets an empty 200 OK.
 	Responses *http.ServeMux
 
-	snapshots effects.Snapshots
-	checks    effects.Checks
-	requests  *recorder
-	httpLog   effects.RequestLog
-	worker    *crash.Worker
-	t         *testing.T
-	counts    map[string]func() int
-	allowed   map[string]bool
+	boundaries boundaries
+	snapshots  effects.Snapshots
+	checks     effects.Checks
+	requests   *recorder
+	httpLog    effects.RequestLog
+	worker     *crash.Worker
+	t          *testing.T
+	counts     map[string]func() int
+	allowed    map[string]bool
 }
 
 // Check registers a read-only assertion in setup. It runs after the normal
@@ -107,7 +108,8 @@ func (r *Run) Allow(effect string) {
 // It runs the function once normally. Then it starts over and runs it twice,
 // as a queue does when a worker stops before it can confirm the message. It
 // does the same with a crash right after each response, before the function
-// can act on it. Each time it compares what happened: the requests sent with
+// can act on it, and at each [Run.Boundary] observed in the normal run.
+// Each time it compares what happened: the requests sent with
 // [Run.Client], except those that only read, and anything added with
 // [Run.Count].
 //
@@ -152,40 +154,60 @@ var advice = []effects.Advice{
 }
 
 // checkFunc reports the work that running the function again repeats, after it
-// finished and after each response.
+// finished, at named boundaries and after each response.
 func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool, report crash.Report) {
 	t.Helper()
 
+	var baseline boundaries
 	crash.CheckRuns(t, "%s", strict, func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
 		run, function := prepareMode(t, setup, strict)
 		run.worker.Start(at.Turns)
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
+		if err == nil {
+			err = run.boundaries.verify(at, baseline, strict)
+		}
+		if at == (crash.Point{}) {
+			baseline = run.boundaries
+		}
 		var state map[string]string
 		if err == nil {
 			state, err = run.snapshots.Read()
+			if strict && len(run.boundaries.hits) > 0 && len(did) == 0 && len(state) == 0 && len(run.checks) == 0 {
+				t.Error("onceproof: Boundary alone observes no effects. Add Count, Check or Snapshot for the outcome")
+			}
 			run.httpLog.Log(t)
 			if err := run.checkState(); err != nil {
 				t.Errorf("onceproof: %v", err)
 			}
 		}
 
-		return crash.Run{Worker: run.worker, State: state, Did: did, Allowed: run.allowed, Work: []string{"the function"}}, err
+		return crash.Run{
+			Worker: run.worker, State: state, Did: did, Allowed: run.allowed,
+			Work: append([]string{functionWork}, run.boundaries.order...),
+		}, err
 	}, report)
 }
 
 // deliver runs the function, and runs it again if there is a crash.
 func (r *Run) deliver(ctx context.Context, function func(context.Context) error, at crash.Point) error {
+	r.boundaries.target = at.After
 	panicked, err := untilCrash(ctx, r.worker, function)
 	state := r.worker.State()
 	switch {
 	case state.Crashed && !panicked:
+		if at.After != "" {
+			return fmt.Errorf("the code under test recovered from the simulated crash after %s", at.After)
+		}
 		return state.Recovered()
 	case err != nil:
 		return fmt.Errorf("the function fails without a crash, so there is nothing to compare: %w", err)
 	case !state.Crashed && at.After == "":
 		return nil
+	case !state.Crashed && at.After != functionWork:
+		return fmt.Errorf("did not reach %s on the first delivery", at.After)
 	}
+	r.boundaries.retry = true
 	if err := function(ctx); err != nil {
 		return fmt.Errorf("the function succeeds normally, but fails when it runs again after a crash: %w", err)
 	}
@@ -198,7 +220,12 @@ func (r *Run) deliver(ctx context.Context, function func(context.Context) error,
 func untilCrash(ctx context.Context, worker *crash.Worker, function func(context.Context) error) (panicked bool, err error) {
 	defer func() {
 		if worker.State().Crashed {
-			panicked = recover() != nil
+			// A failing defer can replace the simulated crash with a real panic.
+			p := recover()
+			if p != nil && p != crash.Err {
+				panic(p)
+			}
+			panicked = p != nil
 		}
 	}()
 
@@ -229,6 +256,7 @@ func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.C
 		run.httpLog.Strict()
 	}
 	function := setup(t, run)
+	run.boundaries.sealed = true
 	if function == nil {
 		t.Fatal("onceproof: setup returned no function to test")
 	}
