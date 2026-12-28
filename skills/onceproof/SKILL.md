@@ -17,10 +17,24 @@ Never send real payments or mail.
 
 ## Choose the smallest test
 
-Inspect the project's `go.mod` and `go version` first. Use `StrictFunc` for a
-Go function that sends HTTP writes. Choose `StrictJob` or `StrictWorkflow` to
-exercise Laravel's queue or workflow engine. If the provider contract is
-unknown, test with `IgnoreKeys` before assuming deduplication.
+Inspect the project's `go.mod` and `go version` first. For one known error
+or a transaction rollback, prefer a focused Go test. Choose onceproof when
+the same outcome must hold across redelivery or several write responses.
+
+- Use `StrictFunc` for Go handlers, `StrictJob` or `StrictWorkflow` for
+  Laravel Go. Test an unknown provider with `IgnoreKeys`. A new key on
+  retry and a changed payload under one key are different defects.
+- For a lost successful reply, use `LoseResponse` on the Go client and
+  check the fake's ledger even on the baseline. For overlapping deliveries
+  use `Concurrent` with `Rendezvous` and a thread-safe fake.
+- Check the actual recipient or destination ID. Strict HTTP counts can
+  match even if a retry targets depot 43 instead of 42. Report names
+  normalize numeric path segments and omit queries. Counting an SDK call
+  does not inject a crash inside it.
+
+See the [runnable use cases](https://github.com/endritv/onceproof#when-to-use-onceproof).
+Keep existing project versions unless an upgrade is requested. The examples
+use v0.2.2. The optional `v1.0.0-rc.1` prerelease is for core only.
 
 To try either example independently, start in an empty directory and run
 `go mod init example.org/retry`. The commands below modify module files.
