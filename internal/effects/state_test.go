@@ -3,9 +3,11 @@ package effects
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/endritv/onceproof/internal/probe"
 )
 
 func TestSnapshotReader(t *testing.T) {
@@ -47,13 +49,9 @@ func TestReplayComparisonReportsOnlyRelevantDifferences(t *testing.T) {
 			map[string]int{"debit": 1, "archive": -1, "receipt": 2})
 		return
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.v", "-test.run=^TestReplayComparisonReportsOnlyRelevantDifferences$", "-test.gocoverdir="+os.Getenv("GOCOVERDIR"))
-	cmd.Env = append(os.Environ(), "ONCEPROOF_COMPARE=1")
+	out, err := probe.Run(t, 10*time.Second, "^TestReplayComparisonReportsOnlyRelevantDifferences$", "ONCEPROOF_COMPARE=1")
 
-	output, err := cmd.CombinedOutput()
-
-	out := string(output)
-	if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(out, "--- FAIL: TestReplayComparisonReportsOnlyRelevantDifferences") ||
+	if err == nil || !strings.Contains(out, "--- FAIL: TestReplayComparisonReportsOnlyRelevantDifferences") ||
 		strings.Contains(out, "WARNING: DATA RACE") || strings.Contains(out, "error generating coverage report") ||
 		strings.Contains(out, "private-") || strings.Contains(out, "panic:") {
 		t.Fatalf("expected a failure that keeps the snapshot values private, got %v\n%s", err, out)

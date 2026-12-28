@@ -3,12 +3,13 @@ package crash
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/probe"
 )
 
 const capture = "POST https://pay.test/capture"
@@ -107,17 +108,9 @@ func TestReplayDiagnostics(t *testing.T) {
 		{"missing request", true, 1, []string{"doesn't send the same requests in every run", "--- SKIP: TestReplayDiagnostics/crash_after_response_2"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.v", "-test.run=^TestReplayDiagnostics$", "-test.gocoverdir="+os.Getenv("GOCOVERDIR"))
-			cmd.Env = append(os.Environ(), "ONCEPROOF_REPLAY="+tc.mode)
+			out, err := probe.Run(t, 10*time.Second, "^TestReplayDiagnostics$", "ONCEPROOF_REPLAY="+tc.mode)
 
-			output, err := cmd.CombinedOutput()
-
-			out := string(output)
-			wantExit := 0
-			if tc.fails {
-				wantExit = 1
-			}
-			if cmd.ProcessState.ExitCode() != wantExit || strings.Count(out, "starting a response replay") != tc.replays ||
+			if (err != nil) != tc.fails || strings.Count(out, "starting a response replay") != tc.replays ||
 				strings.Contains(out, "panic:") || strings.Contains(out, "WARNING: DATA RACE") || strings.Contains(out, "error generating coverage report") {
 				t.Fatalf("unexpected replay outcome %v\n%s", err, out)
 			}
