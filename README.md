@@ -318,8 +318,13 @@ See [the regression plan](plan.md) for reproducible v0.1.0 edge cases.
 
 ## Status
 
-This is an early version, and the API may change before 1.0. The Laravel module
-is tested with Laravel Go 0.5.0 on SQLite, PostgreSQL 18 and MySQL 8.4.
+Both modules are pre-v1. The [compatibility contract](CONTRACT.md) explains
+what normal and strict tests check, how requests are counted and when to
+verify business state separately. Even a strict test can miss a request
+sent to the wrong numeric ID if the normalized name and count stay the same.
+
+The adapter is versioned separately. It exposes the Laravel Go test client
+and is tested with Laravel Go v0.5.0 on SQLite, PostgreSQL 18 and MySQL 8.4.
 
 onceproof is a community package and isn't affiliated with Laravel.
 
