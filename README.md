@@ -65,7 +65,7 @@ ignores the key. A passing fake cannot verify that guarantee.
 For plain Go, install the core module with Go 1.25 or newer.
 
 ```bash
-go get github.com/endritv/onceproof@v0.2.1
+go get github.com/endritv/onceproof@v0.2.2
 ```
 
 For Laravel Go, use a current patch of Go 1.27 or newer. In an existing
@@ -82,7 +82,9 @@ Review the changes to `go.mod` and `go.sum`. The SQLite driver is part of
 the entire framework. Reserve that pin for the [standalone skill demo](skills/onceproof/SKILL.md).
 
 The adapter selects core v0.2.0 in a new module. You can also run the
-plain Go install command to upgrade core to v0.2.1. The adapter and the
+plain Go install command to upgrade core to v0.2.2. This updates
+`Run.Count` only. Use distinct, nonblank names and non-nil callbacks with
+`App.Count` to avoid masking an effect in adapter v0.2.0. The adapter and the
 `examples` module still need Go 1.27 because they use Laravel Go v0.5.0.
 
 For security updates, use the latest patch of a
@@ -242,6 +244,8 @@ The [checkout example](examples/state/state_test.go) shows an SDK behind a
 small Go interface and a Laravel workflow that reads a saved order. This
 pattern also works with a wrapper around a generated gRPC client. Inject a
 fake, count its calls with `Count`, and verify their arguments with `Check`.
+Register each counter once on the setup goroutine. In core v0.2.2,
+`Run.Count` fails setup for duplicate or blank names and nil callbacks.
 The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
 
 ### Lose the reply after a successful payment
