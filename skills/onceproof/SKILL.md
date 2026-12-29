@@ -31,6 +31,15 @@ the same outcome must hold across redelivery or several write responses.
   match even if a retry targets depot 43 instead of 42. Report names
   normalize numeric path segments and omit queries. Counting an SDK call
   does not inject a crash inside it.
+- **Main only, plain Go.** For an accepted publish or successful commit
+  before acknowledgement, check `go doc github.com/endritv/onceproof.Run.Boundary`
+  in the target module. Core v0.2.2 and v1.0.0-rc.1 lack this method.
+  On those versions, test the gap with a manual fake and explicit retry.
+  When available, create a fresh hook in each `StrictFunc` setup and call
+  it inline in the fake after acceptance. Count effects and verify exact
+  IDs and retained state independently. See the
+  [outbox example](https://github.com/endritv/onceproof/tree/main/examples/outbox).
+  Keep real process death and lock recovery in separate process tests.
 
 See the [runnable use cases](https://github.com/endritv/onceproof#when-to-use-onceproof).
 Keep existing project versions unless an upgrade is requested. The examples

@@ -138,3 +138,33 @@ func TestBoundaryWithOnlyStateChecks(t *testing.T) {
 		t.Fatalf("write attempts %v, want a repeated assignment only after the interrupted save", attempts)
 	}
 }
+
+func TestBoundaryWithOnlyHTTPWrites(t *testing.T) {
+	var attempts []int
+	StrictFunc(t, func(t *testing.T, run *Run) func(context.Context) error {
+		saved := run.Boundary("saved")
+		run.TrustKeys("pay.test")
+		writes := 0
+		run.Responses.HandleFunc("POST pay.test/charges", func(http.ResponseWriter, *http.Request) {
+			writes++
+		})
+		t.Cleanup(func() { attempts = append(attempts, writes) })
+		sent := false
+
+		return func(ctx context.Context) error {
+			if sent {
+				return nil
+			}
+			if _, err := post(ctx, run.Client, charges, "order-42"); err != nil {
+				return err
+			}
+			saved()
+			sent = true
+			return nil
+		}
+	})
+
+	if !slices.Equal(attempts, []int{1, 1, 2, 2}) {
+		t.Fatalf("got %v HTTP writes, want two attempts only for the save and response interruptions", attempts)
+	}
+}

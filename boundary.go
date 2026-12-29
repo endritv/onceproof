@@ -15,7 +15,6 @@ const functionWork = "the function"
 var boundaryName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 type boundaries struct {
-	sealed bool
 	retry  bool
 	target string
 	hits   map[string]int
@@ -36,11 +35,18 @@ type boundaries struct {
 // A boundary does not count effects. Use [Run.Count], [Run.Check] or
 // [Run.Snapshot] to observe the result independently. [StrictFunc] rejects
 // a boundary with no recorded effects or state assertions in the run.
+//
+// Register on the setup goroutine and create a fresh hook for each run.
+// Never retain a hook beyond that run. Using a nil or zero Run, or calling
+// a hook after its parent test ends, panics because no live test can fail.
 func (r *Run) Boundary(name string) func() {
+	if !r.boundaryActive(name) {
+		return func() {}
+	}
 	r.t.Helper()
 	b := &r.boundaries
-	if b.sealed {
-		r.t.Error("onceproof: register Boundary in setup")
+	if !crash.CalledBy("github.com/endritv/onceproof.prepareMode") {
+		r.t.Error("onceproof: register Boundary in setup on the setup goroutine")
 		return func() {}
 	}
 	if !boundaryName.MatchString(name) {
@@ -55,6 +61,9 @@ func (r *Run) Boundary(name string) func() {
 	b.hits[name] = 0
 
 	return func() {
+		if !r.boundaryActive(name) {
+			return
+		}
 		// Both attempts run inside deliver. Only the first can catch a crash.
 		if !crash.CalledBy("github.com/endritv/onceproof.(*Run).deliver") {
 			r.t.Errorf("onceproof: Boundary(%q) must run on the handler goroutine", name)
@@ -71,6 +80,36 @@ func (r *Run) Boundary(name string) func() {
 			panic(crash.Err)
 		}
 	}
+}
+
+// A later run has the same stack frames. Check fixture lifetime before
+// touching a retained hook's counters or reporting to a completed subtest.
+func (r *Run) boundaryActive(name string) bool {
+	if r == nil || r.t == nil {
+		panic("onceproof: Boundary requires the Run supplied to setup")
+	}
+	if r.t.Context().Err() == nil {
+		return true
+	}
+	message := fmt.Sprintf("onceproof: Boundary(%q) used after its run ended", name)
+	if r.parent.Context().Err() != nil {
+		panic(message)
+	}
+	r.parent.Error(message)
+	return false
+}
+
+func (r *Run) observesOutcome(did map[string]int, state map[string]string) bool {
+	if len(r.counts) > 0 || len(r.checks) > 0 || len(state) > 0 {
+		return true
+	}
+	// A request that only seeded the fixture has a zero net count.
+	for _, count := range did {
+		if count > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *boundaries) verify(at crash.Point, baseline boundaries, strict bool) error {

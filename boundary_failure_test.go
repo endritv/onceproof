@@ -32,6 +32,10 @@ func TestBoundaryDiagnostics(t *testing.T) {
 	for _, test := range []struct {
 		scenario, subtest, cause string
 	}{
+		{"seed only", normal, "Boundary alone observes no effects"},
+		{"background setup", normal, "register Boundary in setup on the setup goroutine"},
+		{"whitespace", normal, `invalid Boundary name " "`},
+		{"skipped", "", `"crash after boundary publish 1" was skipped or filtered out`},
 		{"unmeasured", normal, "Boundary alone observes no effects"},
 		{"missing receipt", hit, "receipts   expected 1, got 0"},
 		{"unused", normal, `Boundary("publish") was never reached in the normal run`},
@@ -75,6 +79,15 @@ func publishScenario(t *testing.T, run *Run, scenario string) func(context.Conte
 	switch scenario {
 	case "blank":
 		run.Boundary("")
+	case "whitespace":
+		run.Boundary(" ")
+	case "background setup":
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			run.Boundary("async")
+		}()
+		<-done
 	case "separator":
 		run.Boundary("broker/publish")
 	case "duplicate name":
@@ -87,6 +100,10 @@ func publishScenario(t *testing.T, run *Run, scenario string) func(context.Conte
 	receipts := 0
 	if scenario == "missing receipt" {
 		run.Count("receipts", func() int { return receipts })
+	} else if scenario == "seed only" {
+		if _, err := post(t.Context(), run.Client, charges, "seed"); err != nil {
+			t.Fatal(err)
+		}
 	} else if scenario != "unmeasured" {
 		run.Count("broker events", func() int { return commits })
 	}
@@ -115,6 +132,8 @@ func publishScenario(t *testing.T, run *Run, scenario string) func(context.Conte
 		}
 		if inReplay {
 			switch scenario {
+			case "skipped":
+				t.Skip("broker unavailable")
 			case "background":
 				done := make(chan struct{})
 				go func() {
@@ -160,4 +179,36 @@ func TestBoundaryDoesNotHideCleanupFailure(t *testing.T) {
 		}
 	}()
 	_ = run.deliver(t.Context(), deliver, crash.Point{After: "boundary commit 1"})
+}
+
+func TestHTTPReplayDoesNotHideCleanupFailure(t *testing.T) {
+	setup := guarded("order-42")
+	normal, charge := prepare(t, setup)
+	normal.worker.Start(nil)
+	if err := normal.deliver(t.Context(), charge, crash.Point{}); err != nil {
+		t.Fatal(err)
+	}
+
+	replay, charge := prepare(t, setup)
+	at := crash.Point{Turns: normal.worker.Turns()}
+	replay.worker.Start(at.Turns)
+	failure := errors.New("closing the transaction failed")
+	calls := 0
+	handler := func(ctx context.Context) error {
+		calls++
+		// A defer can replace the in-flight crash without calling recover.
+		defer func() { panic(failure) }()
+		return charge(ctx)
+	}
+
+	defer func() {
+		got := recover()
+		if state := replay.worker.State(); !state.Crashed || state.After != "POST "+charges {
+			t.Errorf("expected a crash after the charge response, got %+v", state)
+		}
+		if got != failure || calls != 1 {
+			t.Errorf("got panic %v, deliveries %d, want the original cleanup failure and no retry", got, calls)
+		}
+	}()
+	_ = replay.deliver(t.Context(), handler, at)
 }

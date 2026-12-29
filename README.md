@@ -54,6 +54,7 @@ manual table and both tests catch the duplicate.
 | Receipt missing or payment stuck at `started` | Resume a partially processed order | `StrictFunc` checks missing work. `Check` verifies the receipt and `Snapshot` compares the final status. | [Order state](examples/state/state_test.go) |
 | Charge succeeded but the reply was lost | Use `LoseResponse` to return a timeout after the fake accepts the write | Check the provider ledger for one debit, even on the normal run | [Lost payment reply](examples/timeout/timeout_test.go) |
 | Two workers both see an unsent receipt | Use `Concurrent` and `Rendezvous` to align the reads | `Count` should see one send after both workers finish | [Overlapping deliveries](examples/overlap/receipt_test.go) |
+| A broker accepts a publish before the relay records success | Call `Run.Boundary` in a fake after acceptance (main only) | Count committed events and check their IDs and the sent flag | [Outbox relay](examples/outbox) |
 | Retry hits the wrong region | Change the query on retry under an allowed repeat | `Check` the fake's actual targets. The report name omits the query. | [Cache invalidation](contract_test.go) |
 
 Run these from the repository root with Go 1.27.1 or newer. Leave
@@ -61,7 +62,7 @@ Run these from the repository root with Go 1.27.1 or newer. Leave
 pass when the unsafe cases fail for the expected reason.
 
 ```sh
-go -C examples test -race -count=1 -v ./replay ./state ./timeout ./overlap
+go -C examples test -race -count=1 -v ./replay ./state ./timeout ./overlap ./outbox
 go -C laravelgo test -count=1 -v -run '^TestJobKeyPolicy$|^TestWorkflowReportsRepeats$/^new_key_each_try$' .
 go test -count=1 -v -run '^TestAllowedInvalidation$' .
 ```
@@ -302,7 +303,8 @@ The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
 
 ### Stop a relay after the broker accepts a message
 
-**Prototype in this checkout only.** The [outbox example](examples/outbox)
+**Main only, unreleased.** Core v0.2.2 and v1.0.0-rc.1 do not include
+`Run.Boundary`. The [outbox example](examples/outbox)
 shows a relay that marks a row sent after publishing it. A retry after the
 relay returns looks safe. A retry just before it marks the row can publish
 the event twice.
@@ -313,11 +315,13 @@ broker.accepted = run.Boundary("published")
 run.Count("broker events", func() int { return len(broker.committed) })
 ```
 
-Call the hook inline before the fake returns success. Each observed call
-gets its own crash replay. Check the IDs and final row separately with
+Create the hook in each setup. Call it on the handler goroutine before
+the fake returns success. Each call in the normal delivery gets a separate
+crash replay. Check the IDs and final row independently with
 `run.Check`. The example includes a manual test for a lost acknowledgement
 that returns an error to the caller. A simulated crash interrupts the caller
-before it can handle an error.
+before it can handle an error. The application handler stays unchanged.
+Use a separate process test for actual worker death or lock recovery.
 
 ### Lose the reply after a successful payment
 

@@ -4,8 +4,9 @@ The [relay](relay_test.go) publishes `evt-42` and marks its outbox row sent
 only after the broker replies. The row and the fake broker's ledger survive
 redelivery in memory. No broker or database is required.
 
-Run the safe control from the repository root on this prototype branch
-with Go 1.27.1 or newer. The fake deduplicates by event ID across retries.
+Run the safe control from a checkout of main with Go 1.27.1 or newer.
+The hook is unreleased and absent from core v0.2.2 and v1.0.0-rc.1.
+The fake deduplicates by event ID across retries.
 
 ```sh
 go -C examples test -race -count=1 -v ./outbox

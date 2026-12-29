@@ -36,7 +36,7 @@ type Run struct {
 	requests   *recorder
 	httpLog    effects.RequestLog
 	worker     *crash.Worker
-	t          *testing.T
+	t, parent  *testing.T
 	counts     map[string]func() int
 	allowed    map[string]bool
 }
@@ -155,13 +155,13 @@ var advice = []effects.Advice{
 
 // checkFunc reports the work that running the function again repeats, after it
 // finished, at named boundaries and after each response.
-func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool, report crash.Report) {
-	t.Helper()
+func checkFunc(parent *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool, report crash.Report) {
+	parent.Helper()
 
 	var baseline boundaries
-	crash.CheckRuns(t, "%s", strict, func(t *testing.T, at crash.Point) (crash.Run, error) {
+	crash.CheckRuns(parent, "%s", strict, func(t *testing.T, at crash.Point) (crash.Run, error) {
 		t.Helper()
-		run, function := prepareMode(t, setup, strict)
+		run, function := prepareMode(t, parent, setup, strict)
 		run.worker.Start(at.Turns)
 		did, err := effects.During(run.countEffects, func() error { return run.deliver(t.Context(), function, at) })
 		if err == nil {
@@ -173,7 +173,7 @@ func checkFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Con
 		var state map[string]string
 		if err == nil {
 			state, err = run.snapshots.Read()
-			if strict && len(run.boundaries.hits) > 0 && len(did) == 0 && len(state) == 0 && len(run.checks) == 0 {
+			if strict && len(run.boundaries.hits) > 0 && !run.observesOutcome(did, state) {
 				t.Error("onceproof: Boundary alone observes no effects. Add Count, Check or Snapshot for the outcome")
 			}
 			run.httpLog.Log(t)
@@ -236,10 +236,10 @@ func untilCrash(ctx context.Context, worker *crash.Worker, function func(context
 func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) (*Run, func(context.Context) error) {
 	t.Helper()
 
-	return prepareMode(t, setup, false)
+	return prepareMode(t, t, setup, false)
 }
 
-func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool) (*Run, func(context.Context) error) {
+func prepareMode(t, parent *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool) (*Run, func(context.Context) error) {
 	t.Helper()
 	responses, worker := http.NewServeMux(), crash.NewWorker("github.com/endritv/onceproof.untilCrash")
 	requests := &recorder{responses: responses, worker: worker}
@@ -249,6 +249,7 @@ func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.C
 		requests:  requests,
 		worker:    worker,
 		t:         t,
+		parent:    parent,
 		counts:    map[string]func() int{},
 		allowed:   map[string]bool{},
 	}
@@ -256,7 +257,6 @@ func prepareMode(t *testing.T, setup func(t *testing.T, run *Run) func(context.C
 		run.httpLog.Strict()
 	}
 	function := setup(t, run)
-	run.boundaries.sealed = true
 	if function == nil {
 		t.Fatal("onceproof: setup returned no function to test")
 	}
