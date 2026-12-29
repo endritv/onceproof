@@ -91,7 +91,7 @@ check_module() (
   fi
 
   if [[ $1 == core ]]; then
-    unformatted=$(gofmt -l ./*.go internal)
+    unformatted=$(gofmt -l ./*.go internal cmd)
   else
     unformatted=$(gofmt -l .)
   fi

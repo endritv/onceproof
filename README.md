@@ -416,6 +416,20 @@ Group results by package and full test name. Require a successful baseline,
 every scheduled replay and a passing package. A phase tells you that a
 child started. It can still fail or skip.
 
+On Linux and macOS the [optional command](docs/cli.md) can require a
+particular replay, even when a misspelled Go filter would pass. From
+this checkout, run the full outbox test with the command below.
+
+```sh
+bin=$(mktemp -d)
+go build -o "$bin/onceproof" ./cmd/onceproof
+(cd examples/outbox && "$bin/onceproof" -json -require crash_after_boundary_published_1 TestBoundary)
+```
+
+Exit 0 means the selected test and all planned replays passed. Exit 1
+means the test failed. Missing evidence or a build error gives exit 2.
+Keep running the full Go suite and assert what the provider accepted.
+
 ## What it doesn't catch
 
 - Calls that don't go through `run.Client` or Laravel's HTTP client, unless you

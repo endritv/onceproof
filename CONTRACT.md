@@ -170,6 +170,10 @@ the schema independently of module tags. Use the terminal Go events for
 verdicts. Human-readable text and generated child names remain diagnostic.
 Test fixtures can emit attributes too, so consume only trusted project output.
 
+The [optional command](docs/cli.md) checks one parent in the current
+package. Its flags, summary and exit codes are experimental. It runs
+separately from the library. Applications need no command dependency.
+
 ## Version boundaries
 
 The adapter stays pre-v1. It shares core internals and retains the embedded

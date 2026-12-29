@@ -206,5 +206,10 @@ registered job or workflow. For `StrictJob`, the job options must allow
   [retry attributes](https://github.com/endritv/onceproof/blob/main/docs/events.md).
   Match the exact package and parent. Check the plan and the terminal
   results, including skips. A missing plan gives no evidence of a replay.
+- For a required replay on main, the experimental [CLI](https://github.com/endritv/onceproof/blob/main/docs/cli.md)
+  runs one full parent in the current trusted package on Linux or macOS.
+  For example, in `examples/outbox` use
+  `onceproof -json -require crash_after_boundary_published_1 TestBoundary`.
+  Only exit 0 with a passing summary confirms the replay. Keep the full suite.
 - Report the command, crash point, unsafe result, corrected result and any
   assumptions. A passing test covers only the exercised paths.
