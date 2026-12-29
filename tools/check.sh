@@ -9,7 +9,7 @@ Usage: tools/check.sh {core|laravelgo} [TestName]
 
 Pass an exact parent test name for a focused race run. Without a name,
 check the module's formatting, dependencies, tests, coverage, vet and lint.
-Use examples for safe cases and expected checkout and outbox failures.
+Use examples for safe cases and expected state, checkout and outbox failures.
 Use all for both modules, examples and the published API baselines.
 
 Use cached dependencies, golangci-lint v2 and the installed Go compiler
@@ -31,7 +31,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -f "$work/log" "$work/cover.out" "$work/example.test"; rmdir "$work"' EXIT
 export GOENV=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOPROXY=off GONOPROXY=none
-unset ONCEPROOF_DATABASE DATABASE_URL ONCEPROOF_OUTBOX_UNSAFE
+unset ONCEPROOF_DATABASE DATABASE_URL ONCEPROOF_OUTBOX_UNSAFE ONCEPROOF_STATE_UNSAFE
 
 expect_failure() {
   local package=$1 status=0 expected
@@ -52,6 +52,8 @@ expect_failure() {
 
 check_examples() {
   go test -mod=readonly -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay ./outbox
+
+  bash state/verify.sh
 
   local test=TestCheckoutSurvivesACrash
   expect_failure broken \

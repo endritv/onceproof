@@ -55,6 +55,8 @@ manual table and both tests catch the duplicate.
 | Charge succeeded but the reply was lost | Use `LoseResponse` to return a timeout after the fake accepts the write | Check the provider ledger for one debit, even on the normal run | [Lost payment reply](examples/timeout/timeout_test.go) |
 | Two workers both see an unsent receipt | Use `Concurrent` and `Rendezvous` to align the reads | `Count` should see one send after both workers finish | [Overlapping deliveries](examples/overlap/receipt_test.go) |
 | A broker accepts a publish before the relay records success | Call `Run.Boundary` in a fake after acceptance (main only) | Count committed events and check their IDs and the sent flag | [Outbox relay](examples/outbox) |
+| Three reports are paid, but one goes to the wrong account | Interrupt the worker after a paid response and let the remaining queue reorder | `Check` the accepted report and account pairs, including repeats | [Report billing](examples/state/reports_test.go) |
+| A workflow credits the same invoice twice | Replay a Laravel workflow after the reward step | `Check` the points stored on the invoice. The row count stays at one. | [Invoice points](examples/state/points_test.go) |
 | Retry hits the wrong region | Change the query on retry under an allowed repeat | `Check` the fake's actual targets. The report name omits the query. | [Cache invalidation](contract_test.go) |
 
 Run these from the repository root with Go 1.27.1 or newer. Leave
@@ -301,6 +303,19 @@ Mismatch reports print the name only. Keep callback errors safe to log.
 Use `Check` for a condition that must hold even in the normal run. A snapshot
 alone cannot tell you that every run made the same mistake.
 
+[Try two same-count failures](examples/state). One replay bills the wrong
+customer for a report. Another leaves 98 points on an invoice that earned
+49. Check the accepted IDs and the saved value independently of the number
+of writes. If order is irrelevant, sort a copy before comparing. Keep
+duplicate entries so a second charge still fails the test.
+
+```sh
+go -C examples test -count=1 ./state
+ONCEPROOF_STATE_UNSAFE=1 go -C examples test -count=1 -v ./state
+```
+
+The second command should fail in `TestBilledReports` and `TestInvoicePoints`.
+
 The [checkout example](examples/state/state_test.go) shows an SDK behind a
 small Go interface and a Laravel workflow that reads a saved order. This
 pattern also works with a wrapper around a generated gRPC client. Inject a
@@ -308,7 +323,9 @@ fake, count its calls with `Count`, and verify their arguments with `Check`.
 Register each counter once on the setup goroutine. Starting in v0.2.2,
 `Run.Count` and `App.Count` fail setup for duplicate or blank names and nil
 callbacks. If two helpers track one effect, register a single callback.
-The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
+For an accepted unary RPC, [use a test interceptor](examples/outbox#apply-the-same-test-to-a-unary-grpc-write)
+to call `Run.Boundary` before the handler saves the acknowledgement (main
+only). The library does not intercept RPCs itself.
 
 ### Stop a relay after the broker accepts a message
 

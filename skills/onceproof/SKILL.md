@@ -190,10 +190,17 @@ registered job or workflow. For `StrictJob`, the job options must allow
   When keys differ, first verify that the requests retry the same operation.
 - Counts can miss a bad baseline or an update to an existing row. Use
   `Check` to assert the required outcome even in the normal run and
-  `Snapshot` to compare selected saved values across runs. Register `Count` once per
+  `Snapshot` to compare selected saved values across runs. Compare the
+  accepted (report, account) pairs against the expected pairs. Sort a copy
+  if order can change. Preserve multiplicity. For rewards, read the saved
+  points for the invoice. See [both cases](https://github.com/endritv/onceproof/tree/main/examples/state).
+  Register `Count` once per
   fake effect on the setup goroutine. Both modules reject duplicate names,
   blank names and nil callbacks in v0.2.2. Older versions can silently hide
   an effect. No automatic SDK interception or crash between arbitrary
-  database writes is provided.
+  database writes is provided. On main, a test-only unary client interceptor
+  can call `Run.Boundary` after the selected write succeeds on the delivery
+  goroutine. [The outbox guide](https://github.com/endritv/onceproof/tree/main/examples/outbox)
+  shows how to check the provider ledger and the local acknowledgement.
 - Report the command, crash point, unsafe result, corrected result and any
   assumptions. A passing test covers only the exercised paths.
