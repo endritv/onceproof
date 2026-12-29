@@ -102,7 +102,7 @@ func TestWorkerFindsWhoRecovers(t *testing.T) {
 	deliver(func() {
 		go func() {
 			defer close(done)
-			worker.Responded("POST https://a.test/1")
+			worker.Responded("POST https://a.test/1") // would end the test if it panicked
 		}()
 		<-done
 	})
