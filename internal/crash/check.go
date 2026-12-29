@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/evidence"
 )
 
 // Point is where a run crashes: after the work named After, or after the next
@@ -53,6 +54,14 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 		executed := false
 		passed := t.Run(name, func(t *testing.T) {
 			t.Helper()
+			switch {
+			case at.After != "":
+				evidence.Phase(t, "after_work")
+			case at.Turns != nil:
+				evidence.Phase(t, "after_response")
+			default:
+				evidence.Phase(t, "baseline")
+			}
 			run, err := start(t, at)
 			if err != nil {
 				t.Fatalf("onceproof: %v", err)
@@ -89,6 +98,11 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 	if normal.Worker == nil {
 		t.Skipf("onceproof: the normal run was skipped or filtered out. Run %s without subtest filters.", t.Name())
 	}
+	turns := normal.Worker.Turns()
+	turns.strict = strict
+	responses := turns.Len()
+	// A filter can drop the last replay without leaving a skip in the test log.
+	evidence.Replays(t, len(normal.Work)+responses)
 	reported := map[string]bool{}
 	for _, work := range normal.Work {
 		run("crash after "+work, Point{After: work}, func(t *testing.T, run Run) {
@@ -102,9 +116,7 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 			}
 		})
 	}
-	turns := normal.Worker.Turns()
-	turns.strict = strict
-	for i := range turns.Len() {
+	for i := range responses {
 		name := fmt.Sprintf("crash after response %d", i+1)
 		// A replay takes the next unused turn. If an earlier subtest never
 		// took its turn, this one would crash after the wrong response.
@@ -114,6 +126,7 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 				continue
 			}
 			t.Run(name, func(sub *testing.T) {
+				evidence.Phase(sub, "after_response")
 				sub.Skipf("onceproof: an earlier response was skipped. Run %s without subtest filters.", t.Name())
 			})
 			continue
@@ -123,11 +136,13 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 			state := run.Worker.State()
 			switch {
 			case state.Missed != "":
+				evidence.Issue(t, "unreachable_response")
 				if strict {
 					t.Fatalf("onceproof: can't crash after the response to %s from a separate goroutine", state.Missed)
 				}
 				t.Skipf("onceproof: can't crash after the response to %s, because the code under test sent the request from a goroutine that it started itself", state.Missed)
 			case !state.Crashed:
+				evidence.Issue(t, "unreachable_response")
 				t.Fatal("onceproof: the code under test doesn't send the same requests in every run, so onceproof can't crash after each of them")
 			}
 			// An earlier crash can repeat the same work, which needs one report.

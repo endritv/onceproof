@@ -280,6 +280,11 @@ run.IgnoreKeys("legacy.pay.test:8443")
 - Strict Laravel checks count every email attempt unless you call
   `app.TrustEmailIDs()`. Use it only if your provider deduplicates by email ID.
 
+Onceproof recognizes only `Idempotency-Key`. Check the provider's docs.
+For example, [PayPal](https://developer.paypal.com/api/rest/reference/idempotency/)
+uses `PayPal-Request-Id` on supported operations. Have the fake honor the
+documented header and use `Check` to verify what its ledger accepted.
+
 ### Check the outcome as well as the count
 
 A second debit can change a balance without adding another row. Register a
@@ -396,6 +401,20 @@ effects when they differ. Fakes still receive every attempt.
 
 The crash is simulated, so the test suite also kills real worker processes with
 `SIGKILL` and checks that both give the same result.
+
+## Check which replays ran
+
+**On main, experimental.** Set `ONCEPROOF_EVENTS=v1` for opt-in
+[Go test attributes](docs/events.md). Go 1.25+ can read them without a
+plugin. Core v0.2.2 and v1.0.0-rc.1 and the v0.2.2 adapter predate this format.
+
+```sh
+ONCEPROOF_EVENTS=v1 go -C examples test -json -count=1 -run '^TestChargeSurvivesACrash$' ./handler ./job
+```
+
+Group results by package and full test name. Require a successful baseline,
+every scheduled replay and a passing package. A phase tells you that a
+child started. It can still fail or skip.
 
 ## What it doesn't catch
 

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+
+	"github.com/endritv/onceproof/internal/evidence"
 )
 
 // Snapshots reads only explicitly selected state. Values can contain private
@@ -51,6 +53,7 @@ func CheckState(t *testing.T, normal, replay map[string]string) {
 		if got, ok := replay[name]; !ok {
 			t.Errorf("onceproof: Snapshot(%q) missing from replay setup", name)
 		} else if got != normal[name] {
+			evidence.Issue(t, "state_drift")
 			t.Errorf("onceproof: Snapshot(%q) differs from the normal run", name)
 		}
 	}
@@ -67,6 +70,7 @@ func CheckMissing(t *testing.T, normal, replay map[string]int) {
 	t.Helper()
 	for _, name := range slices.Sorted(maps.Keys(normal)) {
 		if want, got := normal[name], replay[name]; want > 0 && got < want {
+			evidence.Issue(t, "missing_effect")
 			t.Errorf("onceproof: missing work\n  %s   expected %d, got %d", name, want, got)
 		}
 	}

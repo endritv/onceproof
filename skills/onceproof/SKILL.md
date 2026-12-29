@@ -202,5 +202,9 @@ registered job or workflow. For `StrictJob`, the job options must allow
   can call `Run.Boundary` after the selected write succeeds on the delivery
   goroutine. [The outbox guide](https://github.com/endritv/onceproof/tree/main/examples/outbox)
   shows how to check the provider ledger and the local acknowledgement.
+- On main, `ONCEPROOF_EVENTS=v1 go test -count=1 -json` emits experimental
+  [retry attributes](https://github.com/endritv/onceproof/blob/main/docs/events.md).
+  Match the exact package and parent. Check the plan and the terminal
+  results, including skips. A missing plan gives no evidence of a replay.
 - Report the command, crash point, unsafe result, corrected result and any
   assumptions. A passing test covers only the exercised paths.

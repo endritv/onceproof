@@ -15,6 +15,7 @@ import (
 
 	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/evidence"
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
@@ -199,6 +200,7 @@ func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
 	if k.strict {
 		tips = append(tips, effects.Advice{Mark: emailPrefix, Text: "Strict mode counts each email. If the provider honours email IDs, declare app.TrustEmailIDs() in setup."})
 	}
+	evidence.Issue(t, "extra_effect")
 	t.Error(effects.Describe(crash, repeats, tips))
 }
 
@@ -229,6 +231,7 @@ func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Optio
 			app.httpLog.Log(t)
 			state, err = app.snapshots.Read()
 			if err := app.checks.Verify(); err != nil {
+				evidence.Issue(t, "check_failed")
 				t.Errorf("onceproof: %v", err)
 			}
 		}

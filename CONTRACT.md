@@ -163,6 +163,13 @@ broker error. The existing fixture lifetime applies. See
 `TestBoundaryReplaysEachOccurrenceAlongsideHTTP`, `TestBoundaryDiagnostics`
 and the core Unix `TestKilledWorker`.
 
+## Experimental test attributes on main
+
+[The v1 event format](docs/events.md) is opt-in. Its version identifies
+the schema independently of module tags. Use the terminal Go events for
+verdicts. Human-readable text and generated child names remain diagnostic.
+Test fixtures can emit attributes too, so consume only trusted project output.
+
 ## Version boundaries
 
 The adapter stays pre-v1. It shares core internals and retains the embedded
