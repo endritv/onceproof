@@ -119,10 +119,49 @@ See `TestStrictEmailIDsAcrossSentAndQueuedReceipts`.
   duplicates already present on the baseline. See `TestLostReplyInlineRetry`.
 - A simulated panic runs deferred cleanup. An OS kill can leave different
   persisted state. Arbitrary gaps between writes and unobserved SDK calls are
-  outside the simulation. In crash tests, a write on a goroutine started by
+  outside the simulation. In crash tests, an HTTP write on a goroutine started by
   the handler can be counted but cannot be interrupted safely. Normal mode
   skips that replay and strict mode fails. A pass covers only the paths and
   schedules exercised.
+
+### Named boundaries on main
+
+`Run.Boundary` is available on main only for plain Go. Core v0.2.2 and
+v1.0.0-rc.1 remain unchanged. Register one hook per operation on the
+`Func` or `StrictFunc` setup goroutine. Recreate it in every setup.
+Use a short, nonsecret name matching `[a-zA-Z0-9][a-zA-Z0-9_-]*`. Call the
+hook directly on the handler goroutine after a fake accepts an operation or a
+wrapper successfully commits, before acknowledging it. An error or cancellation
+before acceptance should return without calling it. Cancellation after acceptance
+doesn't undo a commit. Keep the hook at the point of acceptance.
+
+Keep hooks local to their fixture. Passing hooks between live fixtures or
+running them during cleanup is unsupported. A stale hook fails its parent
+test while that test is active. Using a nil or zero `Run` or invoking a
+hook after the parent test ends panics. See `TestBoundaryLifetime`.
+
+Each call in the normal delivery schedules a fresh replay, numbered per name.
+Only the selected occurrence interrupts the first delivery. The retry runs
+without another interruption. HTTP response numbers are independent.
+Both modes reject duplicate, invalid, late and unobserved baseline registrations,
+wrong-goroutine calls, swallowed crashes and unreachable targets. Concurrent
+tests reject registration. Strict runs also require the same named registrations
+and sequence up to interruption, and fail on a filtered replay. There is no
+combined ordering check across HTTP and named calls.
+
+During panic unwinding, a deferred cleanup can replace a simulated crash with
+its own panic. The core now propagates that failure for both HTTP and named
+interruptions. See `TestBoundaryDoesNotHideCleanupFailure`.
+
+The hook adds no effect or deduplication policy. A strict run with a boundary
+and no counts, delivery HTTP writes, checks or snapshots fails. An HTTP
+request used only to seed the fixture does not qualify. An unrelated count can
+still miss the duplicate. Assert accepted work and final state independently,
+as in the [broker example](examples/outbox).
+The hook cannot intercept arbitrary code, model background commits, or deliver a
+broker error. The existing fixture lifetime applies. See
+`TestBoundaryReplaysEachOccurrenceAlongsideHTTP`, `TestBoundaryDiagnostics`
+and the core Unix `TestKilledWorker`.
 
 ## Version boundaries
 

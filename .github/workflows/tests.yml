@@ -159,7 +159,19 @@ jobs:
             examples/go.mod
             examples/go.sum
       - name: The safe examples pass
-        run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay
+        run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay ./outbox
+      - name: A broker without deduplication repeats the accepted event
+        run: |
+          status=0
+          ONCEPROOF_OUTBOX_UNSAFE=1 go test -count=1 -v ./outbox > outbox.log || status=$?
+          cat outbox.log
+          test "$status" = 1
+          test "$(grep -c -- '--- FAIL:' outbox.log)" = 3
+          grep -Fq -- '--- FAIL: TestLostAck (' outbox.log
+          grep -Fq -- '--- PASS: TestAutomatic (' outbox.log
+          grep -Fq -- '--- FAIL: TestBoundary/crash_after_boundary_published_1 (' outbox.log
+          test "$(grep -Fc 'sent=true attempts=2 committed=[evt-42 evt-42]' outbox.log)" = 2
+          grep -Fq 'broker events   expected 1, got 2' outbox.log
       - name: The broken checkout fails for the right reason
         run: |
           if go test -count=1 ./broken > broken.log; then exit 1; fi
