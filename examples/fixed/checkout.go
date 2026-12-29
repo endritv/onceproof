@@ -24,8 +24,8 @@ func (c Checkout) Handle(run *workflow.Run) error {
 	return run.Do("send receipt", c.sendReceipt)
 }
 
-// charge sends the step's key, which is the same each time the step runs. The
-// payment provider answers a second request with the first charge.
+// The step key survives retries. This example assumes the provider
+// returns the original charge when it sees that key again.
 func (c Checkout) charge(ctx context.Context) error {
 	order, err := shop.FindOrder(ctx, c.OrderID)
 	if err != nil || order.Paid {
@@ -40,8 +40,8 @@ func (c Checkout) charge(ctx context.Context) error {
 	return shop.MarkPaid(ctx, order.ID)
 }
 
-// sendReceipt gives the email the step's key as its ID. Email providers that
-// honour the ID, such as Resend, deliver it once.
+// Reusing the step key only prevents a second receipt if the mail
+// provider deduplicates by message ID across retries.
 func (c Checkout) sendReceipt(ctx context.Context) error {
 	order, err := shop.FindOrder(ctx, c.OrderID)
 	if err != nil {

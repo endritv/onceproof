@@ -77,9 +77,8 @@ func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	return nil, fmt.Errorf("the workflow was still running after %d advances", maxAdvances)
 }
 
-// answer gives the workflow the next value for each of tokens that has one. It
-// goes to the store, because [workflow.Resume] would also let the application's
-// own engine continue the run, which never crashes.
+// Resume through the store. Calling workflow.Resume could schedule
+// the next step on the app's engine and bypass the simulated crash.
 func (a *App) answer(ctx context.Context, store workflow.Store, tokens []string) error {
 	answered := false
 	for _, token := range tokens {

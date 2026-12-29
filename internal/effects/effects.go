@@ -31,8 +31,8 @@ func (r Request) Changes() bool {
 	return r.Method != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
 }
 
-// key reads the field as a server would, even when the client filled the
-// header map directly. Multiple values don't establish a single usable key.
+// Direct writes to the header map can bypass Go's canonical casing.
+// Multiple values make the key ambiguous.
 func (r Request) key() string {
 	var key string
 	for name, values := range r.Header {
@@ -98,14 +98,12 @@ func Compare(normal, crashed map[string]int, allowed map[string]bool) []Repeat {
 	return repeats
 }
 
-// joinChangedURLs returns counts with the requests that other lacks counted
-// together for each host. Seeded data differs between runs, so an address with
-// a seeded slug or email is a new one in every run.
+// A seeded slug or email can change the path between runs. Group unmatched
+// requests by method, scheme and host to compare their counts.
 func joinChangedURLs(counts, other map[string]int, allowed map[string]bool) map[string]int {
 	joined := map[string]int{}
 	for effect, count := range counts {
-		// A retry-only webhook has no counterpart. Honor its exact name
-		// before it could be grouped with other paths on the same host.
+		// Grouping first would hide the exact name passed to Allow.
 		if allowed[effect] {
 			continue
 		}
@@ -145,7 +143,7 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 			target, _, _ := strings.Cut(request.URL, "#")
 			id := identity{method: request.Method, target: target, key: key}
 			if key == "" {
-				// Repeating an unkeyed PUT or DELETE with the same body is safe.
+				// We assume identical unkeyed PUTs and DELETEs are idempotent.
 				id.body = string(request.Body)
 			}
 			if first, ok := seen[id]; ok {

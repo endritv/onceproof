@@ -98,7 +98,7 @@ func (w *Worker) crashesAfter(request string, recovers bool) bool {
 		return false
 	}
 	if w.turns != nil && w.turns.normal[request] == 0 {
-		// Its address holds seeded data, which differs in every run.
+		// Seeded data can change the path between runs.
 		request = strings.Join(append(strings.SplitN(request, "/", 4)[:3], "..."), "/")
 	}
 	w.seen[request]++

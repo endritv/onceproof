@@ -47,13 +47,13 @@ type App struct {
 	answers               map[string][]any
 	worker                *crash.Worker
 
-	// counted is what had happened when the last step was saved, and unseen
-	// names the steps in which nothing did.
+	// We compare counts at each saved step. An unseen step may still
+	// have called an SDK that the test doesn't track.
 	counted map[string]int
 	unseen  []string
 
-	// mu guards answered, the requests whose response was seen, by their
-	// position in HTTP.Sent.
+	// Concurrent replies can share a URL. Track each request by its
+	// position in HTTP.Recorded() under the lock.
 	mu       sync.Mutex
 	answered map[int]bool
 }
@@ -185,13 +185,11 @@ type kind struct {
 	strict bool
 	// label is the format of a piece of work in a report.
 	label string
-	// key is the code for something that stays the same when the work runs
-	// again.
+	// Reports suggest this Go expression as a stable key for retries.
 	key string
 	// recoverer starts the names of the functions that recover its panics.
 	recoverer string
-	// run does the work with a crash at the given point, and returns the
-	// pieces that finished.
+	// Returning (nil, nil) tells the caller the job can't be retried.
 	run func(app *App, work any, at crash.Point) ([]string, error)
 }
 

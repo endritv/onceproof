@@ -34,8 +34,8 @@ func TestBoundaryLifetime(t *testing.T) {
 		case "after return":
 			publish()
 		case "reused fake":
-			// A second relay has a fresh save hook but a broker left over
-			// from the previous fixture. Both handlers have a deliver frame.
+			// Both runs call deliver, so the stack alone can't tell us
+			// that publish belongs to the previous run.
 			StrictFunc(t, func(_ *testing.T, r *Run) func(context.Context) error {
 				save := r.Boundary("saved")
 				sent, commits := false, 0

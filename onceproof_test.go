@@ -52,8 +52,7 @@ func reports(t *testing.T, setup func(t *testing.T, run *Run) func(context.Conte
 	return got
 }
 
-// guarded charges an order that isn't marked as paid, then marks it. The
-// whole of it is safe to repeat, but a crash between the two isn't.
+// Without a key, a crash before we set paid can lead to a second charge.
 func guarded(key string) func(t *testing.T, run *Run) func(context.Context) error {
 	return func(_ *testing.T, run *Run) func(context.Context) error {
 		paid := false

@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// deliver recovers a crash, as the workers of both modules do. Its name is
-// what recovers looks for.
+// The worker looks for deliver on the stack by the name in newWorker.
 func deliver(work func()) (crashed bool) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -23,8 +22,7 @@ func deliver(work func()) (crashed bool) {
 
 func newWorker() *Worker { return NewWorker("github.com/endritv/onceproof/internal/crash.deliver") }
 
-// TestTurns sends requests in another order in each run, as requests sent at
-// the same time do. Each of them still gets its turn.
+// Each response needs a crash point even when replies arrive out of order.
 func TestTurns(t *testing.T) {
 	normal := newWorker()
 	normal.Start(nil)

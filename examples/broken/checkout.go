@@ -25,8 +25,8 @@ func (c Checkout) Handle(run *workflow.Run) error {
 	return run.Do("send receipt", c.sendReceipt)
 }
 
-// charge skips orders that are paid already. A worker that dies after the
-// charge, but before MarkPaid, still charges the customer twice.
+// If the worker dies after the charge but before MarkPaid, the next
+// worker still sees an unpaid order.
 func (c Checkout) charge(ctx context.Context) error {
 	order, err := shop.FindOrder(ctx, c.OrderID)
 	if err != nil || order.Paid {
@@ -39,8 +39,8 @@ func (c Checkout) charge(ctx context.Context) error {
 	return shop.MarkPaid(ctx, order.ID)
 }
 
-// sendReceipt sends a second receipt if the worker dies before Laravel saves
-// that the step is done.
+// If Laravel hasn't saved the step when the worker dies, the next
+// worker can resend a receipt that already went out.
 func (c Checkout) sendReceipt(ctx context.Context) error {
 	order, err := shop.FindOrder(ctx, c.OrderID)
 	if err != nil {
