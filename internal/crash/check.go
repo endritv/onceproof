@@ -18,6 +18,7 @@ type Point struct {
 
 type Run struct {
 	Worker *Worker
+	HTTP   *effects.RequestLog
 	State  map[string]string
 	// Did is how often each effect happened, and Allowed holds the effects
 	// that a crash may repeat.
@@ -79,7 +80,7 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 			run.Unseen = run.Work
 		}
 		for _, work := range run.Unseen {
-			t.Logf("onceproof: saw no work that a crash could repeat in "+label+". If it does any, such as through an SDK, add it with Count.", work)
+			t.Logf("onceproof: saw no work that a crash could repeat in "+label+". Use Count for calls or inserts, and Check or Snapshot for updates to existing state.", work)
 		}
 	}) {
 		return
@@ -92,7 +93,7 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 	for _, work := range normal.Work {
 		run("crash after "+work, Point{After: work}, func(t *testing.T, run Run) {
 			t.Helper()
-			repeats := effects.Compare(normal.Did, run.Did, run.Allowed)
+			repeats := run.HTTP.Repeats(normal.Did, run.Did, run.Allowed)
 			for _, r := range repeats {
 				reported[r.Effect] = true
 			}
@@ -130,7 +131,7 @@ func CheckRuns(t *testing.T, label string, strict bool, start func(t *testing.T,
 				t.Fatal("onceproof: the code under test doesn't send the same requests in every run, so onceproof can't crash after each of them")
 			}
 			// An earlier crash can repeat the same work, which needs one report.
-			repeats := slices.DeleteFunc(effects.Compare(normal.Did, run.Did, run.Allowed), func(r effects.Repeat) bool {
+			repeats := slices.DeleteFunc(run.HTTP.Repeats(normal.Did, run.Did, run.Allowed), func(r effects.Repeat) bool {
 				return reported[r.Effect]
 			})
 			for _, r := range repeats {

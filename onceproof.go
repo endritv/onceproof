@@ -180,7 +180,7 @@ func checkFunc(parent *testing.T, setup func(t *testing.T, run *Run) func(contex
 		}
 
 		return crash.Run{
-			Worker: run.worker, State: state, Did: did, Allowed: run.allowed,
+			Worker: run.worker, HTTP: &run.httpLog, State: state, Did: did, Allowed: run.allowed,
 			Work: append([]string{functionWork}, run.boundaries.order...),
 		}, err
 	}, report)

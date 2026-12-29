@@ -202,11 +202,20 @@ a required replay. Strict mode reports this as a failure.
 ```text
 onceproof: a crash after the response to POST https://api.pay.test/v1/charges repeats work
   POST https://api.pay.test/v1/charges   expected 1, got 2
+    A write was missing a usable Idempotency-Key.
   Request: send workflow.CurrentStep(ctx).Key as the Idempotency-Key header.
 ```
 
-The first line says where the worker crashed, and the second what happened
-twice. The last one suggests a fix.
+The first line names the interruption. The next lines show the extra write
+and a possible fix. A key only helps if the provider honors it.
+
+**On main, unreleased.** Reports distinguish a missing or ambiguous key
+from different keys sent to the same target. If those writes retry one
+operation, reuse its key. Distinct operations still need distinct keys.
+With `IgnoreKeys`, check what the fake provider accepted before retrying.
+Two attempts can mean one debit or two. Use `Check` on the ledger to tell
+which happened. If the report groups different targets, verify the actual
+recipient or resource ID.
 
 This report comes from [a checkout that checks whether the order is already
 paid](examples/broken/checkout.go) before it charges. That check doesn't help

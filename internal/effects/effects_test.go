@@ -46,13 +46,13 @@ func TestCompare(t *testing.T) {
 	}{
 		{"nothing repeated", map[string]int{"text": 1}, map[string]int{"text": 1}, nil, nil},
 		{"less after a crash", map[string]int{"text": 2}, map[string]int{"text": 1}, nil, nil},
-		{"in the order of their names", map[string]int{"a": 1}, map[string]int{"c": 1, "a": 2, "b": 1}, nil, []Repeat{{"a", 1, 2}, {"b", 0, 1}, {"c", 0, 1}}},
-		{"allowed", map[string]int{"a": 1, "b": 1}, map[string]int{"a": 2, "b": 2}, map[string]bool{"a": true}, []Repeat{{"b", 1, 2}}},
+		{"in the order of their names", map[string]int{"a": 1}, map[string]int{"c": 1, "a": 2, "b": 1}, nil, []Repeat{{Effect: "a", Want: 1, Got: 2}, {Effect: "b", Want: 0, Got: 1}, {Effect: "c", Want: 0, Got: 1}}},
+		{"allowed", map[string]int{"a": 1, "b": 1}, map[string]int{"a": 2, "b": 2}, map[string]bool{"a": true}, []Repeat{{Effect: "b", Want: 1, Got: 2}}},
 		{"allowed only on retry", nil, map[string]int{"POST https://hooks.test/retried": 1}, map[string]bool{"POST https://hooks.test/retried": true}, nil},
-		{"another path on the same host", nil, map[string]int{"POST https://hooks.test/retried": 1, "POST https://hooks.test/charge": 1}, map[string]bool{"POST https://hooks.test/retried": true}, []Repeat{{"POST https://hooks.test/...", 0, 1}}},
+		{"another path on the same host", nil, map[string]int{"POST https://hooks.test/retried": 1, "POST https://hooks.test/charge": 1}, map[string]bool{"POST https://hooks.test/retried": true}, []Repeat{{Effect: "POST https://hooks.test/...", Want: 0, Got: 1}}},
 		{"a grouped address is allowed", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 2}, map[string]bool{"POST https://blog.test/...": true}, nil},
 		{"an address that changes", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 1}, nil, nil},
-		{"an address that changes and repeats", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 2}, nil, []Repeat{{"POST https://blog.test/...", 1, 2}}},
+		{"an address that changes and repeats", map[string]int{"POST https://blog.test/red": 1}, map[string]int{"POST https://blog.test/blue": 2}, nil, []Repeat{{Effect: "POST https://blog.test/...", Want: 1, Got: 2}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := Compare(test.normal, test.crashed, test.allowed); !slices.Equal(got, test.want) {
@@ -96,8 +96,8 @@ func TestDescribe(t *testing.T) {
 		repeats []Repeat
 		want    string
 	}{
-		{"one advice for two requests", []Repeat{{"POST https://pay.test/a", 1, 2}, {"POST https://pay.test/b", 0, 1}}, "onceproof: a crash after paying repeats work\n  POST https://pay.test/a   expected 1, got 2\n  POST https://pay.test/b   expected 0, got 1\n  Request: send a key."},
-		{"no advice for a custom count", []Repeat{{"text message", 1, 2}}, "onceproof: a crash after paying repeats work\n  text message   expected 1, got 2"},
+		{"one advice for two requests", []Repeat{{Effect: "POST https://pay.test/a", Want: 1, Got: 2}, {Effect: "POST https://pay.test/b", Want: 0, Got: 1}}, "onceproof: a crash after paying repeats work\n  POST https://pay.test/a   expected 1, got 2\n  POST https://pay.test/b   expected 0, got 1\n  Request: send a key."},
+		{"no advice for a custom count", []Repeat{{Effect: "text message", Want: 1, Got: 2}}, "onceproof: a crash after paying repeats work\n  text message   expected 1, got 2"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := Describe("paying", test.repeats, advice); got != test.want {

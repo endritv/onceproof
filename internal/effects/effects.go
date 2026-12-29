@@ -17,6 +17,7 @@ import (
 type Repeat struct {
 	Effect    string
 	Want, Got int
+	hint      string
 }
 
 type Request struct {
@@ -91,7 +92,7 @@ func Compare(normal, crashed map[string]int, allowed map[string]bool) []Repeat {
 	var repeats []Repeat
 	for _, effect := range slices.Sorted(maps.Keys(crashed)) {
 		if want, got := normal[effect], crashed[effect]; got > want && !allowed[effect] {
-			repeats = append(repeats, Repeat{effect, want, got})
+			repeats = append(repeats, Repeat{Effect: effect, Want: want, Got: got})
 		}
 	}
 
@@ -132,15 +133,28 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 	type identity struct{ method, target, key, body string }
 	counts, seen := map[string]int{}, map[identity][]byte{}
 	var current totals
+	uses := map[string]keyUse{}
 	for _, request := range sent {
 		if !request.Changes() {
 			continue
 		}
 		current.attempts++
-		key, declared := l.effectiveKey(request)
+		key := request.key()
+		trusted, declared := l.policy(request.URL)
+		ignored := declared && !trusted
+		// Fragments never reach the server. Keep the full path and query.
+		target, _, _ := strings.Cut(request.URL, "#")
+		active := l.started && current.attempts > l.before.attempts
+		name := request.Name()
+		if active {
+			use := uses[name]
+			use.record(target, key, ignored)
+			uses[name] = use
+		}
+		if ignored {
+			key = ""
+		}
 		if key != "" || request.Method == http.MethodPut || request.Method == http.MethodDelete {
-			// Fragments never reach the server. Keep the full path and query.
-			target, _, _ := strings.Cut(request.URL, "#")
 			id := identity{method: request.Method, target: target, key: key}
 			if key == "" {
 				// We assume identical unkeyed PUTs and DELETEs are idempotent.
@@ -149,7 +163,6 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 			if first, ok := seen[id]; ok {
 				// Count sees setup requests again on each snapshot. Only a
 				// new attempt that relies on the key needs a provider decision.
-				active := l.started && current.attempts > l.before.attempts
 				if key != "" && active && !declared {
 					if err := l.assumeKey(target); err != nil {
 						return nil, totals{}, err
@@ -163,10 +176,14 @@ func (l *RequestLog) tally(sent []Request) (map[string]int, totals, error) {
 			}
 			seen[id] = request.Body
 		}
-		counts[request.Name()]++
+		counts[name]++
 		current.effects++
 	}
 
+	l.hints = make(map[string]string, len(uses))
+	for name, use := range uses {
+		l.hints[name] = use.advice()
+	}
 	return counts, current, nil
 }
 
@@ -194,10 +211,12 @@ func Describe(crash string, repeats []Repeat, advice []Advice) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "onceproof: a crash after %s repeats work", crash)
 	for _, r := range repeats {
-		fmt.Fprintf(&b, "\n  %s   expected %d, got %d", r.Effect, r.Want, r.Got)
+		fmt.Fprintf(&b, "\n  %s", r)
 	}
 	for _, a := range advice {
-		if slices.ContainsFunc(repeats, func(r Repeat) bool { return strings.Contains(r.Effect, a.Mark) }) {
+		if slices.ContainsFunc(repeats, func(r Repeat) bool {
+			return (r.hint == "" || r.hint == missingKey) && strings.Contains(r.Effect, a.Mark)
+		}) {
 			b.WriteString("\n  " + a.Text)
 		}
 	}

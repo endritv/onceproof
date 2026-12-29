@@ -185,6 +185,9 @@ registered job or workflow. For `StrictJob`, the job options must allow
   Keep the payload byte-stable. Use `IgnoreKeys` to model a provider that
   ignores the header. Only use `app.TrustEmailIDs()` for a matching mail
   guarantee. Fakes receive every attempt and cannot verify a live contract.
+- If the provider ignores keys, inspect its accepted writes and reconcile
+  the first attempt. A stable header alone cannot prevent a second debit.
+  When keys differ, first verify that the requests retry the same operation.
 - Counts can miss a bad baseline or an update to an existing row. Use
   `Check` to assert the required outcome even in the normal run and
   `Snapshot` to compare selected saved values across runs. Register `Count` once per
