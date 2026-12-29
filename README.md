@@ -15,7 +15,7 @@ It works with any Go function, and with workflows and queued jobs in
 
 ## Try a crash
 
-With Go 1.27 or newer, run these commands one at a time. The examples
+With Go 1.27.1 or newer, run these commands one at a time. The examples
 use a fake payment service, fake mail and in-memory SQLite.
 
 ```bash
@@ -30,6 +30,51 @@ The [broken checkout](examples/broken/checkout.go) fails on purpose. Look for
 The [fixed checkout](examples/fixed/checkout.go) reuses each step's key on
 retry. The fakes still receive every attempt. onceproof counts one effect
 per key, assuming the providers honor those keys.
+
+## When to use onceproof
+
+For one known failure, a table-driven Go test is often enough. For example,
+make a database write fail and assert that the transaction rolls back.
+
+Now consider a worker that charges an order and sends a receipt. You or a
+coding agent can write a test for each point where the worker could stop.
+What happens when someone adds a shipping request? A fixed table still
+checks the original cases. When onceproof observes the third HTTP write
+through the test client, it adds a replay after that response. You still
+decide what a correct shipment looks like.
+
+[Run both tests on the same checkout](examples/replay). They share a fake
+provider and a final ledger check. Add the missing shipment case to the
+manual table and both tests catch the duplicate.
+
+| What could go wrong? | Failure to exercise | What to check | Runnable example |
+|---|---|---|---|
+| Customer charged twice | Stop after the charge response, before saving `paid` | `Workflow` reports the extra charge on retry | [Broken](examples/broken/checkout.go) and [fixed](examples/fixed/checkout.go) checkout |
+| Provider ignores the key or the retry generates a new one | Redeliver the same order | Use `IgnoreKeys` if the provider does no deduplication. A fresh key counts as another charge. Use `CheckKeys` for a changed body under the same key. | [Job policies](laravelgo/key_policy_test.go) and [workflow keys](laravelgo/workflow_test.go) |
+| Receipt missing or payment stuck at `started` | Resume a partially processed order | `StrictFunc` checks missing work. `Check` verifies the receipt and `Snapshot` compares the final status. | [Order state](examples/state/state_test.go) |
+| Charge succeeded but the reply was lost | Use `LoseResponse` to return a timeout after the fake accepts the write | Check the provider ledger for one debit, even on the normal run | [Lost payment reply](examples/timeout/timeout_test.go) |
+| Two workers both see an unsent receipt | Use `Concurrent` and `Rendezvous` to align the reads | `Count` should see one send after both workers finish | [Overlapping deliveries](examples/overlap/receipt_test.go) |
+| A broker accepts a publish before the relay records success | Call `Run.Boundary` in a fake after acceptance (main only) | Count committed events and check their IDs and the sent flag | [Outbox relay](examples/outbox) |
+| Retry hits the wrong region | Change the query on retry under an allowed repeat | `Check` the fake's actual targets. The report name omits the query. | [Cache invalidation](contract_test.go) |
+
+Run these from the repository root with Go 1.27.1 or newer. Leave
+`ONCEPROOF_DATABASE` unset to use disposable SQLite. The regression tests
+pass when the unsafe cases fail for the expected reason.
+
+```sh
+go -C examples test -race -count=1 -v ./replay ./state ./timeout ./overlap ./outbox
+go -C laravelgo test -count=1 -v -run '^TestJobKeyPolicy$|^TestWorkflowReportsRepeats$/^new_key_each_try$' .
+go test -count=1 -v -run '^TestAllowedInvalidation$' .
+```
+
+For a missing-receipt experiment, change the early return in
+[`checkout`](examples/state/state_test.go) from `*status == "paid"` to
+`*status != "new"` in a disposable copy. Run
+`go -C examples test -count=1 -v -run '^TestCheckout$' ./state`.
+The first charge response interrupts the worker while the order is
+`started`. The retry returns early. Look for `SDK receipt   expected 1, got 0`
+and `Snapshot("order") differs`. Restore the original guard and rerun to
+see the test pass.
 
 ## Use onceproof with Codex or Claude Code
 
@@ -68,7 +113,11 @@ For plain Go, install the core module with Go 1.25 or newer.
 go get github.com/endritv/onceproof@v0.2.2
 ```
 
-For Laravel Go, use a current patch of Go 1.27 or newer. In an existing
+To try the [core v1 release candidate](https://github.com/endritv/onceproof/releases/tag/v1.0.0-rc.1),
+use `go get github.com/endritv/onceproof@v1.0.0-rc.1` instead. The import
+path is unchanged. The Laravel Go adapter has its own release cycle.
+
+For Laravel Go, use Go 1.27.1 or newer. In an existing
 application, install just the adapter and check the selected versions.
 
 ```bash
@@ -83,8 +132,12 @@ the entire framework. Reserve that pin for the [standalone skill demo](skills/on
 
 The adapter selects core v0.2.2 in a new module. Upgrade the adapter as
 well as core to get the counter registration fix for Laravel Go jobs and
-workflows. The adapter and the `examples` module still require Go 1.27
-because they use Laravel Go v0.5.0.
+workflows.
+
+The published adapter v0.2.2 declares Go 1.27. Go 1.27.0 can
+[deadlock in `database/sql`](https://github.com/golang/go/issues/81151)
+when rows are read and closed concurrently. The adapter on `main` and the
+checkout examples require Go 1.27.1 or newer. Core still supports Go 1.25.
 
 For security updates, use the latest patch of a
 [supported Go release](https://go.dev/doc/devel/release#policy). Go 1.25
@@ -248,6 +301,28 @@ Register each counter once on the setup goroutine. Starting in v0.2.2,
 callbacks. If two helpers track one effect, register a single callback.
 The library doesn't intercept gRPC traffic or inject crashes inside the SDK.
 
+### Stop a relay after the broker accepts a message
+
+**Main only, unreleased.** Core v0.2.2 and v1.0.0-rc.1 do not include
+`Run.Boundary`. The [outbox example](examples/outbox)
+shows a relay that marks a row sent after publishing it. A retry after the
+relay returns looks safe. A retry just before it marks the row can publish
+the event twice.
+
+```go
+// In StrictFunc setup, give the fake a hook to call after it commits.
+broker.accepted = run.Boundary("published")
+run.Count("broker events", func() int { return len(broker.committed) })
+```
+
+Create the hook in each setup. Call it on the handler goroutine before
+the fake returns success. Each call in the normal delivery gets a separate
+crash replay. Check the IDs and final row independently with
+`run.Check`. The example includes a manual test for a lost acknowledgement
+that returns an error to the caller. A simulated crash interrupts the caller
+before it can handle an error. The application handler stays unchanged.
+Use a separate process test for actual worker death or lock recovery.
+
 ### Lose the reply after a successful payment
 
 ```go
@@ -280,10 +355,11 @@ chosen schedule and does not inject crashes.
 
 ## How it works
 
-onceproof runs your code once to see what it normally does. Then it runs it
-again with a crash after each step, and with a crash right after each response.
-After every crash it starts the work again, as a real queue would, and compares
-the result with the normal run.
+Crash tests run the work once to establish a baseline. They replay it after
+the function or job finishes, or at workflow step boundaries, and after
+observed HTTP write responses. Each replay starts with fresh setup and
+keeps that run's state across attempts. The tests compare the result with
+the baseline. Counting a custom effect does not add a crash point inside it.
 
 It compares HTTP requests that change something. For Laravel it also compares
 emails and new database rows. By default, a single nonblank `Idempotency-Key` counts
@@ -301,7 +377,7 @@ The crash is simulated, so the test suite also kills real worker processes with
   add them with `Count`
 - Database updates unless you select state with `Snapshot` or `Check`
 - Work missing even in the normal run, unless you assert it with `Check`
-- A crash between two database writes
+- A crash between database writes without an explicit boundary in a test wrapper
 - A crash after a request sent from a goroutine your code started itself. The
   test shows this as `SKIP` by default and fails in strict mode.
 - The timeout of a workflow that waits, because every wait needs an answer
@@ -314,8 +390,13 @@ See [the regression plan](plan.md) for reproducible v0.1.0 edge cases.
 
 ## Status
 
-This is an early version, and the API may change before 1.0. The Laravel module
-is tested with Laravel Go 0.5.0 on SQLite, PostgreSQL 18 and MySQL 8.4.
+Core v1 is in release candidate testing. The [compatibility contract](CONTRACT.md) explains
+what normal and strict tests check, how requests are counted and when to
+verify business state separately. Even a strict test can miss a request
+sent to the wrong numeric ID if the normalized name and count stay the same.
+
+The adapter is versioned separately. It exposes the Laravel Go test client
+and is tested with Laravel Go v0.5.0 on SQLite, PostgreSQL 18 and MySQL 8.4.
 
 onceproof is a community package and isn't affiliated with Laravel.
 

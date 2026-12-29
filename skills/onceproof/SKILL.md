@@ -17,10 +17,33 @@ Never send real payments or mail.
 
 ## Choose the smallest test
 
-Inspect the project's `go.mod` and `go version` first. Use `StrictFunc` for a
-Go function that sends HTTP writes. Choose `StrictJob` or `StrictWorkflow` to
-exercise Laravel's queue or workflow engine. If the provider contract is
-unknown, test with `IgnoreKeys` before assuming deduplication.
+Inspect the project's `go.mod` and `go version` first. For one known error
+or a transaction rollback, prefer a focused Go test. Choose onceproof when
+the same outcome must hold across redelivery or several write responses.
+
+- Use `StrictFunc` for Go handlers, `StrictJob` or `StrictWorkflow` for
+  Laravel Go. Test an unknown provider with `IgnoreKeys`. A new key on
+  retry and a changed payload under one key are different defects.
+- For a lost successful reply, use `LoseResponse` on the Go client and
+  check the fake's ledger even on the baseline. For overlapping deliveries
+  use `Concurrent` with `Rendezvous` and a thread-safe fake.
+- Check the actual recipient or destination ID. Strict HTTP counts can
+  match even if a retry targets depot 43 instead of 42. Report names
+  normalize numeric path segments and omit queries. Counting an SDK call
+  does not inject a crash inside it.
+- **Main only, plain Go.** For an accepted publish or successful commit
+  before acknowledgement, check `go doc github.com/endritv/onceproof.Run.Boundary`
+  in the target module. Core v0.2.2 and v1.0.0-rc.1 lack this method.
+  On those versions, test the gap with a manual fake and explicit retry.
+  When available, create a fresh hook in each `StrictFunc` setup and call
+  it inline in the fake after acceptance. Count effects and verify exact
+  IDs and retained state independently. See the
+  [outbox example](https://github.com/endritv/onceproof/tree/main/examples/outbox).
+  Keep real process death and lock recovery in separate process tests.
+
+See the [runnable use cases](https://github.com/endritv/onceproof#when-to-use-onceproof).
+Keep existing project versions unless an upgrade is requested. The examples
+use v0.2.2. The optional `v1.0.0-rc.1` prerelease is for core only.
 
 To try either example independently, start in an empty directory and run
 `go mod init example.org/retry`. The commands below modify module files.
@@ -67,7 +90,7 @@ this example and rerun. Expect `POST https://pay.test/charges` with
 application, call its handler inside the returned function and derive the key
 from the operation ID. A constant key shared across orders is unsafe.
 
-### Laravel Go job and workflow with Go 1.27 or newer
+### Laravel Go job and workflow with Go 1.27.1 or newer
 
 **In an existing app**, use the project's test client and database driver.
 If the adapter is missing, run `go get github.com/endritv/onceproof/laravelgo@v0.2.2`.
@@ -77,8 +100,10 @@ package to an older version can downgrade the whole app.
 
 **Only in a new disposable module**, run
 `go get github.com/endritv/onceproof/laravelgo@v0.2.2 go.laravel.com/db/sqlite@v0.5.0`.
-This selects core v0.2.2 and Laravel Go v0.5.0. Use a current patch of Go
-1.27 or newer. Save the demo as `delivery_test.go`.
+This selects core v0.2.2 and Laravel Go v0.5.0. The published adapter
+declares Go 1.27. Use Go 1.27.1 or newer to avoid a
+[`database/sql` deadlock](https://github.com/golang/go/issues/81151)
+in 1.27.0. Save the demo as `delivery_test.go`.
 
 ```go
 package retry

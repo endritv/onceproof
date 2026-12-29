@@ -2,6 +2,7 @@ package laravelgo
 
 import (
 	"context"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -84,7 +85,11 @@ func TestStrictLaravel(t *testing.T) {
 		})
 		return
 	}
-	missing := []string{`Snapshot("payment status") differs`, "POST https://pay.test/receipt   expected 1, got 0"}
+	missing := []string{
+		"--- FAIL: TestStrictLaravel/crash_after_response_1",
+		`Snapshot("payment status") differs`,
+		"POST https://pay.test/receipt   expected 1, got 0",
+	}
 	for _, tc := range []struct {
 		name string
 		pass bool
@@ -135,5 +140,48 @@ func TestStrictWorkflowPersistsPayment(t *testing.T) {
 	})
 	if reads != 4 {
 		t.Errorf("read the payment %d times, want a baseline, a step and two replies", reads)
+	}
+}
+
+// The partial deliveries in TestStrictLaravel lose a receipt without repeating
+// anything. Normal mode must still run those replays and call Check on each.
+func TestNormalPartialDelivery(t *testing.T) {
+	type result struct {
+		status string
+		writes int
+	}
+	want := map[result]int{
+		{"paid", 2}:    2,
+		{"started", 1}: 1,
+		{"started", 2}: 1,
+	}
+	for _, name := range []string{"job", "workflow"} {
+		t.Run(name, func(t *testing.T) {
+			check, work := Job, any(collect{})
+			if name == "workflow" {
+				check, work = Workflow, purchase{}
+			}
+			got := map[result]int{}
+
+			check(t, strictClient, func(app *App) any {
+				if err := pay(app.Context(), "pending"); err != nil {
+					t.Error(err)
+					return nil
+				}
+				app.Check("record outcome", func() error {
+					status, err := paymentStatus(app.Context())
+					if err != nil {
+						return err
+					}
+					got[result{status, len(app.HTTP.Sent())}]++
+					return nil
+				})
+				return work
+			})
+
+			if !maps.Equal(got, want) {
+				t.Errorf("got payment outcomes %v, want %v", got, want)
+			}
+		})
 	}
 }

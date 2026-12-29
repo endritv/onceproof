@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux, Go 1.27+, strace. Test a release as a new consumer outside this tree.
+# Linux, Go 1.27.1+, strace. Test a release as a new consumer outside this tree.
 set -euo pipefail
 
 version=${1:-}

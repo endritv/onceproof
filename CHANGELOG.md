@@ -3,6 +3,16 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0, a
 minor version may change the API.
 
+## Unreleased
+
+- Require Go 1.27.1 for the Laravel Go adapter and integrated examples to
+  avoid a [`database/sql` deadlock](https://github.com/golang/go/issues/81151)
+  in Go 1.27.0. The published adapter v0.2.2 declares Go 1.27. The core
+  module's minimum stays at Go 1.25.
+- The development adapter requires core commit `9a77f01` for the shared
+  test harness. Without it, `go mod tidy` fails in fresh adapter consumers.
+  Pin the matching tagged core before publishing the next adapter.
+
 ## 0.2.2 (2026-12-28)
 
 - Core now fails test setup when `Run.Count` receives a duplicate name,

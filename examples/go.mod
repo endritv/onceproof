@@ -1,6 +1,6 @@
 module github.com/endritv/onceproof/examples
 
-go 1.27
+go 1.27.1
 
 replace (
 	github.com/endritv/onceproof => ../
@@ -8,7 +8,7 @@ replace (
 )
 
 require (
-	github.com/endritv/onceproof v0.2.2
+	github.com/endritv/onceproof v0.2.3-0.20261228052728-9a77f0198150
 	github.com/endritv/onceproof/laravelgo v0.2.2
 	go.laravel.com v0.5.0
 )
