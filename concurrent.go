@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/evidence"
 )
 
 // Concurrent checks whether two workers handling the same message at once
@@ -54,6 +55,7 @@ func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		}
 		run.httpLog.Log(t)
 		if err := run.checkState(); err != nil {
+			evidence.Issue(t, "check_failed")
 			t.Errorf("onceproof: %v", err)
 		}
 		state, err := run.snapshots.Read()
@@ -70,12 +72,17 @@ func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		if strict {
 			effects.CheckMissing(t, normal, did)
 		}
-		for _, r := range run.httpLog.Repeats(normal, did, run.allowed) {
+		repeats := run.httpLog.Repeats(normal, did, run.allowed)
+		if len(repeats) > 0 {
+			evidence.Issue(t, "extra_effect")
+		}
+		for _, r := range repeats {
 			t.Errorf("onceproof: concurrent deliveries repeat work\n  %s", r)
 		}
 	}
 	if !t.Run("normal run", func(t *testing.T) {
 		t.Helper()
+		evidence.Phase(t, "baseline")
 		check(t, false)
 	}) {
 		return
@@ -86,8 +93,10 @@ func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		}
 		t.Skipf("onceproof: the normal run was skipped or filtered out. Run %s without subtest filters.", t.Name())
 	}
+	evidence.Replays(t, 1)
 	passed := t.Run("concurrent deliveries", func(t *testing.T) {
 		t.Helper()
+		evidence.Phase(t, "concurrent")
 		check(t, true)
 	})
 	if strict && passed && !paired {

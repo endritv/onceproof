@@ -18,6 +18,7 @@ import (
 
 	"github.com/endritv/onceproof/internal/crash"
 	"github.com/endritv/onceproof/internal/effects"
+	"github.com/endritv/onceproof/internal/evidence"
 )
 
 // Run is what the code under test works with. Every run gets a new one.
@@ -145,6 +146,7 @@ func StrictFunc(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 
 func report(t *testing.T, crash string, repeats []effects.Repeat) {
 	t.Helper()
+	evidence.Issue(t, "extra_effect")
 	t.Error(effects.Describe(crash, repeats, advice))
 }
 
@@ -175,6 +177,7 @@ func checkFunc(parent *testing.T, setup func(t *testing.T, run *Run) func(contex
 			}
 			run.httpLog.Log(t)
 			if err := run.checkState(); err != nil {
+				evidence.Issue(t, "check_failed")
 				t.Errorf("onceproof: %v", err)
 			}
 		}
