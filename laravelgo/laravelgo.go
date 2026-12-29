@@ -239,7 +239,7 @@ func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Optio
 			t.Log("onceproof: Laravel doesn't run this job again after a crash, because its options allow only one try or one error")
 		}
 
-		return crash.Run{Worker: app.worker, State: state, Did: did, Allowed: app.allowed, Work: done, Unseen: app.unseen}, err
+		return crash.Run{Worker: app.worker, HTTP: &app.httpLog, State: state, Did: did, Allowed: app.allowed, Work: done, Unseen: app.unseen}, err
 	}, report)
 }
 

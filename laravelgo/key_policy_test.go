@@ -45,7 +45,33 @@ func TestJobKeyPolicy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, err := runProbe(t, "^TestJobKeyPolicy$", "ONCEPROOF_KEY_POLICY="+name)
+			if name == "ignored" && (!strings.Contains(out, "IgnoreKeys") || strings.Contains(out, "Request: send") || strings.Contains(out, "order-1")) {
+				t.Errorf("misleading advice or exposed key\n%s", out)
+			}
 			if (err == nil) != (name == "same") || !strings.Contains(out, want) {
+				t.Fatalf("expected %q, got %v\n%s", want, err, out)
+			}
+		})
+	}
+}
+
+func TestWorkflowRequestAdvice(t *testing.T) {
+	if name := os.Getenv("ONCEPROOF_WORKFLOW_ADVICE"); name != "" {
+		StrictWorkflow(t, newClient, func(app *App) any {
+			if name == "stable key" {
+				app.IgnoreKeys("pay.test")
+			} else {
+				app.TrustKeys("pay.test")
+			}
+			return scenario{Name: name}
+		})
+		return
+	}
+	for name, want := range map[string]string{"stable key": "IgnoreKeys", "new key each try": "different keys"} {
+		t.Run(name, func(t *testing.T) {
+			out, err := runProbe(t, "^TestWorkflowRequestAdvice$", "ONCEPROOF_WORKFLOW_ADVICE="+name)
+			if err == nil || !strings.Contains(out, "POST https://pay.test/charges   expected 1, got 2") ||
+				!strings.Contains(out, want) || strings.Contains(out, "Request: send") {
 				t.Fatalf("expected %q, got %v\n%s", want, err, out)
 			}
 		})
