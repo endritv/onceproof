@@ -19,7 +19,6 @@ type Repeat struct {
 	Want, Got int
 }
 
-// Request is an outgoing HTTP request.
 type Request struct {
 	Method, URL string
 	Header      http.Header
@@ -52,7 +51,6 @@ func (r Request) key() string {
 	return key
 }
 
-// Name returns what a report calls the request.
 func (r Request) Name() string {
 	return r.Method + " " + address(r.URL)
 }
@@ -194,7 +192,6 @@ func address(rawURL string) string {
 	return u.Scheme + "://" + u.Host + strings.Join(segments, "/")
 }
 
-// Describe formats the work that a crash repeated, with the advice that fits.
 func Describe(crash string, repeats []Repeat, advice []Advice) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "onceproof: a crash after %s repeats work", crash)

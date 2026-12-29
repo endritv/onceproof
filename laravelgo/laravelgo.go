@@ -181,7 +181,6 @@ func StrictWorkflow(t *testing.T, newClient func(testing.TB, ...laraveltest.Opti
 	check(t, k, newClient, setup, k.report)
 }
 
-// kind is a kind of work that Laravel runs again after a crash.
 type kind struct {
 	strict bool
 	// label is the format of a piece of work in a report.
@@ -196,7 +195,6 @@ type kind struct {
 	run func(app *App, work any, at crash.Point) ([]string, error)
 }
 
-// report fails the test.
 func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
 	t.Helper()
 	tips := advice(k.key)
@@ -206,8 +204,6 @@ func (k kind) report(t *testing.T, crash string, repeats []effects.Repeat) {
 	t.Error(effects.Describe(crash, repeats, tips))
 }
 
-// check reports the work that a crash repeats, after each piece of it and after
-// each response.
 func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, setup func(app *App) any, report crash.Report) {
 	t.Helper()
 
@@ -249,7 +245,6 @@ func check(t *testing.T, k kind, newClient func(testing.TB, ...laraveltest.Optio
 	}, report)
 }
 
-// boot creates the application for one run.
 func boot(t *testing.T, newClient func(testing.TB, ...laraveltest.Option) *laraveltest.Client, recoverer string) (*App, error) {
 	t.Helper()
 
@@ -332,15 +327,12 @@ func (a *App) responded(response *httpclient.Response) {
 	}
 }
 
-// hasDatabase reports whether the application has a default database.
 func hasDatabase(ctx context.Context) bool {
 	database := config.From(ctx).Database
 
 	return database.URL != "" || database.Default != ""
 }
 
-// advice says how to make each kind of work safe to repeat. key is the code for
-// something that stays the same when the work runs again.
 func advice(key string) []effects.Advice {
 	return []effects.Advice{
 		{Mark: effects.RequestMark, Text: "Request: send " + key + " as the Idempotency-Key header."},

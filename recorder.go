@@ -14,7 +14,6 @@ import (
 	"github.com/endritv/onceproof/internal/effects"
 )
 
-// recorder is a transport that records requests and answers them itself.
 type recorder struct {
 	responses *http.ServeMux
 	worker    *crash.Worker
@@ -83,7 +82,6 @@ func (r *recorder) RoundTrip(request *http.Request) (*http.Response, error) {
 	return response, nil
 }
 
-// all returns the requests so far.
 func (r *recorder) all() []effects.Request {
 	r.mu.Lock()
 	defer r.mu.Unlock()

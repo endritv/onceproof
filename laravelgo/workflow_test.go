@@ -381,7 +381,6 @@ func options() laravel.Options {
 	}
 }
 
-// onDatabase uses the database in ONCEPROOF_DATABASE, or SQLite in memory.
 var onDatabase = laraveltest.Env(map[string]string{"DATABASE_URL": cmp.Or(os.Getenv("ONCEPROOF_DATABASE"), "sqlite::memory:")})
 
 func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
@@ -666,8 +665,6 @@ func TestBootNeedsItsOptions(t *testing.T) {
 	}
 }
 
-// TestCrashKeepsTheApplicationsClient checks that the crash comes on top of
-// the application's own changes to its HTTP client.
 func TestCrashKeepsTheApplicationsClient(t *testing.T) {
 	customized := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		own := options()

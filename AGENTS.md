@@ -15,11 +15,11 @@
 
 ## Modules and design
 
-- Root is dependency-free Go 1.25+ core. `internal/` is shared implementation.
-  `laravelgo/` is a separately tagged adapter for Go 1.27+ with Laravel Go
-  v0.5.0 as its baseline. `examples/` and `tools/` are separate Go 1.27+
-  modules. Keep developer dependencies in `tools/`. Use supported Go patches
-  for development and verify minimum compilers separately.
+- The dependency-free core requires Go 1.25+. `internal/` is shared.
+  The separately tagged `laravelgo/` module targets Laravel Go v0.5.0.
+  The adapter and `examples/` require Go 1.27.1+ on main. The published
+  adapter v0.2.2 declares Go 1.27. Keep developer dependencies in `tools/`
+  (Go 1.27+). Use supported patches and verify minimum compilers separately.
 - Preserve public signatures and behavior, including normal and strict
   defaults. See [CONTRACT.md](CONTRACT.md). Keep changes focused and
   functions cohesive. Add interfaces or helpers only for a demonstrated need.
@@ -33,8 +33,8 @@
 ## Tests and comments
 
 - Arrange a fresh fixture per run, exercise the behavior, then assert the
-  outcome. Use names and whitespace for those phases. Keep durable state
-  across attempts within one replay.
+  outcome. Use names and blank lines to make Arrange, Act and Assert clear.
+  Skip boilerplate labels. Keep durable state across attempts within one replay.
 - Prefer real handlers, Laravel queues, workflows and isolated databases.
   Use local fakes at service boundaries. Never use live providers, customer
   data or a shared database. Verify requests, effects, errors, state and cleanup.
@@ -46,9 +46,14 @@
 - Use events or `testing/synctest` for concurrency, never sleeps. Keep child
   diagnostics and coverage from the same instrumented test binary. Preserve
   full statement coverage without exclusions or weakened assertions.
-- Preserve exported GoDoc, build directives and comments explaining
-  invariants, failure modes, security, concurrency or fake behavior. Remove
-  narration of obvious code. Keep comment cleanup free of behavior changes.
+- Comment only when the reason would be hard to infer. Explain why an
+  invariant, ordering, failure mode or security constraint matters.
+  Skip what the code already says. Keep comments short and conversational.
+  A function or test name is often enough.
+- Use the exact Humanize skill for new or reworded Go comments. If it is
+  unavailable, say so and limit cleanup to deleting redundant text.
+  Preserve public GoDoc contracts, examples, licenses, directives and
+  useful rationale. Keep comment cleanup free of behavior changes.
 
 ## Local checks
 
@@ -66,9 +71,10 @@ tools/check.sh all
 ```
 
 `all` checks formatting, tidy diffs, race tests and coverage for both
-libraries, vet, lint, the safe and intentionally broken examples and API
-compatibility. Hosted CI also checks the compiler and platform matrix,
-MySQL, PostgreSQL and vulnerabilities. Report any checks you could not run.
+libraries, vet, lint, the safe examples, expected checkout and outbox
+failures and API compatibility. Hosted CI also checks the compiler and
+platform matrix, MySQL, PostgreSQL and vulnerabilities. Report any checks
+you could not run.
 
 ## Pull requests and releases
 

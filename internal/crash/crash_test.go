@@ -65,7 +65,7 @@ func TestTurns(t *testing.T) {
 func TestWorkerCrashesOnce(t *testing.T) {
 	turns := &Turns{normal: map[string]int{"POST https://a.test/1": 2}, taken: map[string]bool{}}
 	worker := newWorker()
-	worker.Responded("POST https://a.test/1") // before Start, such as in setup
+	worker.Responded("POST https://a.test/1")
 	worker.Start(turns)
 	if !deliver(func() { worker.Responded("POST https://a.test/1") }) {
 		t.Fatal("the worker didn't crash")
@@ -102,7 +102,7 @@ func TestWorkerFindsWhoRecovers(t *testing.T) {
 	deliver(func() {
 		go func() {
 			defer close(done)
-			worker.Responded("POST https://a.test/1") // would end the test if it panicked
+			worker.Responded("POST https://a.test/1")
 		}()
 		<-done
 	})

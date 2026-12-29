@@ -148,13 +148,10 @@ func report(t *testing.T, crash string, repeats []effects.Repeat) {
 	t.Error(effects.Describe(crash, repeats, advice))
 }
 
-// advice says how to make each kind of work in a function safe to repeat.
 var advice = []effects.Advice{
 	{Mark: effects.RequestMark, Text: "Request: send an Idempotency-Key header that is the same each time the message is delivered, such as the message's ID."},
 }
 
-// checkFunc reports the work that running the function again repeats, after it
-// finished, at named boundaries and after each response.
 func checkFunc(parent *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error, strict bool, report crash.Report) {
 	parent.Helper()
 
@@ -189,7 +186,6 @@ func checkFunc(parent *testing.T, setup func(t *testing.T, run *Run) func(contex
 	}, report)
 }
 
-// deliver runs the function, and runs it again if there is a crash.
 func (r *Run) deliver(ctx context.Context, function func(context.Context) error, at crash.Point) error {
 	r.boundaries.target = at.After
 	panicked, err := untilCrash(ctx, r.worker, function)
@@ -232,7 +228,6 @@ func untilCrash(ctx context.Context, worker *crash.Worker, function func(context
 	return false, function(ctx)
 }
 
-// prepare creates a run and the function to test in it.
 func prepare(t *testing.T, setup func(t *testing.T, run *Run) func(context.Context) error) (*Run, func(context.Context) error) {
 	t.Helper()
 
@@ -269,7 +264,6 @@ func prepareMode(t, parent *testing.T, setup func(t *testing.T, run *Run) func(c
 	return run, function
 }
 
-// countEffects returns how often each effect has happened so far.
 func (r *Run) countEffects() (map[string]int, error) {
 	counts, err := r.httpLog.Count(r.requests.all())
 	if err != nil {

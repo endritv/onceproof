@@ -9,11 +9,11 @@ Usage: tools/check.sh {core|laravelgo} [TestName]
 
 Pass an exact parent test name for a focused race run. Without a name,
 check the module's formatting, dependencies, tests, coverage, vet and lint.
-Use examples for the safe cases and the two expected checkout failures.
+Use examples for safe cases and expected checkout and outbox failures.
 Use all for both modules, examples and the published API baselines.
 
-Use the installed Go compiler (core 1.25+, others 1.27+), cached dependencies
-and golangci-lint v2 for full checks. Uses SQLite and fakes. No push or hook.
+Use cached dependencies, golangci-lint v2 and the installed Go compiler
+(core 1.25+, adapter and examples 1.27.1+). SQLite and fakes only. No push.
 HELP
 }
 
@@ -29,34 +29,53 @@ esac
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'rm -f "$work/log" "$work/cover.out" "$work/broken.test"; rmdir "$work"' EXIT
+trap 'rm -f "$work/log" "$work/cover.out" "$work/example.test"; rmdir "$work"' EXIT
 export GOENV=off GOWORK=off GOTOOLCHAIN=local GOFLAGS='' GOPROXY=off GONOPROXY=none
-unset ONCEPROOF_DATABASE DATABASE_URL
+unset ONCEPROOF_DATABASE DATABASE_URL ONCEPROOF_OUTBOX_UNSAFE
 
-check_examples() {
-  go test -mod=readonly -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state
-
+expect_failure() {
+  local package=$1 status=0 expected
+  shift
   # Compile separately so a build failure can never count as a detected retry.
-  go test -mod=readonly -c -o "$work/broken.test" ./broken
-  local status=0 test=TestCheckoutSurvivesACrash
-  "$work/broken.test" -test.v -test.timeout=60s >"$work/log" 2>&1 || status=$?
+  go test -mod=readonly -c -o "$work/example.test" "./$package"
+  "$work/example.test" -test.v -test.timeout=60s >"$work/log" 2>&1 || status=$?
   cat "$work/log"
   if [[ $status != 1 || $(grep -c -- '--- FAIL:' "$work/log") != 3 ]] ||
     grep -Eq 'panic:|fatal error:|SKIP:|DATA RACE' "$work/log"; then
-    echo "Expected the checkout and exactly two of its subtests to fail" >&2
+    echo "Unexpected failure pattern for $package" >&2
     exit 1
   fi
-  local expected
-  for expected in \
+  for expected in "$@"; do
+    grep -Fq -- "$expected" "$work/log" || { echo "Missing $expected" >&2; exit 1; }
+  done
+}
+
+check_examples() {
+  go test -mod=readonly -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay ./outbox
+
+  local test=TestCheckoutSurvivesACrash
+  expect_failure broken \
     "--- FAIL: $test (" \
     "--- PASS: $test/normal_run (" \
     "--- FAIL: $test/crash_after_send_receipt (" \
     "--- FAIL: $test/crash_after_response_1 (" \
     'email shop.Receipt   expected 1, got 2' \
-    'POST https://api.pay.test/v1/charges   expected 1, got 2'; do
-    grep -Fq -- "$expected" "$work/log" || { echo "Missing $expected" >&2; exit 1; }
-  done
+    'POST https://api.pay.test/v1/charges   expected 1, got 2'
   echo "Verified the two expected checkout failures."
+
+  ONCEPROOF_OUTBOX_UNSAFE=1 expect_failure outbox \
+    '--- FAIL: TestLostAck (' \
+    '--- PASS: TestAutomatic (' \
+    '--- FAIL: TestBoundary (' \
+    '--- PASS: TestBoundary/normal_run (' \
+    '--- PASS: TestBoundary/crash_after_the_function (' \
+    '--- FAIL: TestBoundary/crash_after_boundary_published_1 (' \
+    'broker events   expected 1, got 2'
+  if [[ $(grep -Fc 'sent=true attempts=2 committed=[evt-42 evt-42]' "$work/log") != 2 ]]; then
+    echo "Expected two reports of the duplicate broker event" >&2
+    exit 1
+  fi
+  echo "Verified the manual and named outbox failures."
 }
 
 check_module() (

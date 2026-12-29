@@ -16,7 +16,6 @@ type Point struct {
 	Turns *Turns
 }
 
-// Run is what happened in one run.
 type Run struct {
 	Worker *Worker
 	State  map[string]string
@@ -29,7 +28,6 @@ type Run struct {
 	Work, Unseen []string
 }
 
-// Report receives the work that a crash repeated.
 type Report func(t *testing.T, crash string, repeats []effects.Repeat)
 
 // Check compares a normal run with runs that crash after each piece of work
