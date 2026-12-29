@@ -85,7 +85,6 @@ func TestStrictDeliveries(t *testing.T) {
 }
 
 // One read per completed run, including a pair of deliveries that share state.
-// The same setup must work in both strict entry points.
 func TestStrictStableSnapshot(t *testing.T) {
 	reads := 0
 	setup := func(_ *testing.T, run *Run) func(context.Context) error {

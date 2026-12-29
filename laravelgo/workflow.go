@@ -18,7 +18,6 @@ import (
 // advance.
 const maxAdvances = 1000
 
-// workflows is how [Workflow] runs its work.
 var workflows = kind{
 	label:     "the step %q",
 	key:       "workflow.CurrentStep(ctx).Key",
@@ -26,8 +25,6 @@ var workflows = kind{
 	run:       drive,
 }
 
-// drive runs the workflow to its end and returns the names of the steps that
-// completed. It crashes once, at the given point.
 func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	ctx := app.Context()
 	registry := workflow.From(ctx)
@@ -80,9 +77,8 @@ func drive(app *App, wf any, at crash.Point) ([]string, error) {
 	return nil, fmt.Errorf("the workflow was still running after %d advances", maxAdvances)
 }
 
-// answer gives the workflow the next value for each of tokens that has one. It
-// goes to the store, because [workflow.Resume] would also let the application's
-// own engine continue the run, which never crashes.
+// Resume through the store. Calling workflow.Resume could schedule
+// the next step on the app's engine and bypass the simulated crash.
 func (a *App) answer(ctx context.Context, store workflow.Store, tokens []string) error {
 	answered := false
 	for _, token := range tokens {
@@ -105,8 +101,6 @@ func (a *App) answer(ctx context.Context, store workflow.Store, tokens []string)
 	return nil
 }
 
-// finished returns the steps that a run completed, or why the run can't be
-// compared with another.
 func finished(info workflow.RunInfo, step string, worker crash.State) ([]string, error) {
 	switch {
 	case info.Status != workflow.Completed && worker.Crashed:
@@ -138,11 +132,9 @@ type crashStore struct {
 	worker *crash.Worker
 	// stopped is set when the engine sees that the crash ended the work.
 	stopped atomic.Bool
-	// saved, if set, gets the name of each step that completed.
-	saved func(step string) error
+	saved   func(step string) error
 }
 
-// Claim lets a new worker take over the run.
 func (s *crashStore) Claim(ctx context.Context, id workflow.RunID, lease time.Duration) (workflow.Claim, error) {
 	s.worker.Replace()
 

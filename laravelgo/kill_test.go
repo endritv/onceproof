@@ -94,8 +94,7 @@ func work(client *laraveltest.Client) error {
 func TestKilledWorker(t *testing.T) {
 	for _, test := range []struct {
 		scenario, kill string
-		// requests is how many arrive, and charges how many of them have
-		// a key of their own.
+		// The fake charges once per key and once per unkeyed request.
 		requests, charges int
 	}{
 		{"no key", "after the step", 2, 2},

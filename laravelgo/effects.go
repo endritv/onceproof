@@ -8,13 +8,11 @@ import (
 	"go.laravel.com/db"
 )
 
-// Emails and rows start with one of these in a report.
 const (
 	emailPrefix = "email "
 	rowPrefix   = "row in "
 )
 
-// countEffects returns how often each effect has happened so far.
 func (a *App) countEffects() (map[string]int, error) {
 	var sent []effects.Request
 	for _, r := range a.HTTP.Sent() {
@@ -70,7 +68,6 @@ func (a *App) countEmails(counts map[string]int) {
 	}
 }
 
-// countRows adds the rows of every table in the default database to counts.
 // Tables with one name in several PostgreSQL schemas count together.
 func (a *App) countRows(counts map[string]int) error {
 	ctx := a.Context()

@@ -330,8 +330,7 @@ func pay(ctx context.Context, note string) error {
 	return err
 }
 
-// chargeOnce charges an order that isn't marked as paid, then marks it. The
-// whole of it is safe to repeat, but a crash between the two isn't.
+// A crash before the insert leaves no payment row to prevent a second POST.
 func chargeOnce(ctx context.Context, order, path, key string) error {
 	paid, err := db.Table("payments").Where("note", "=", order).Exists(ctx)
 	if err != nil || paid {
@@ -344,8 +343,7 @@ func chargeOnce(ctx context.Context, order, path, key string) error {
 	return pay(ctx, order)
 }
 
-// chargeInTransaction marks an order as paid before it charges, in a
-// transaction that a crash rolls back.
+// A crash rolls back the payment row, but the provider keeps the charge.
 func chargeInTransaction(ctx context.Context, key string) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		paid, err := db.Table("payments").Where("note", "=", "order").Exists(ctx)
@@ -381,7 +379,6 @@ func options() laravel.Options {
 	}
 }
 
-// onDatabase uses the database in ONCEPROOF_DATABASE, or SQLite in memory.
 var onDatabase = laraveltest.Env(map[string]string{"DATABASE_URL": cmp.Or(os.Getenv("ONCEPROOF_DATABASE"), "sqlite::memory:")})
 
 func newClient(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
@@ -529,8 +526,7 @@ func TestResume(t *testing.T) {
 	}
 }
 
-// TestCrashAfterResume checks that the work after a wait is crashed too, and
-// that every run gets the answer.
+// Each replay needs its own approval to reach the charge after the wait.
 func TestCrashAfterResume(t *testing.T) {
 	got := reports(t, "approval, then charge", func(app *App) { app.Resume(approval, true) })
 	if want := []string{`the step "charge card": POST https://pay.test/charges 1 2`}; !slices.Equal(got, want) {
@@ -666,8 +662,6 @@ func TestBootNeedsItsOptions(t *testing.T) {
 	}
 }
 
-// TestCrashKeepsTheApplicationsClient checks that the crash comes on top of
-// the application's own changes to its HTTP client.
 func TestCrashKeepsTheApplicationsClient(t *testing.T) {
 	customized := func(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		own := options()
@@ -691,8 +685,7 @@ func TestCrashKeepsTheApplicationsClient(t *testing.T) {
 	}
 }
 
-// TestReadsGetNoTurn checks that the response to a read isn't taken for the
-// response to the request before it.
+// A GET after a charge must not give the POST a second crash point.
 func TestReadsGetNoTurn(t *testing.T) {
 	app, err := boot(t, newClient, workflows.recoverer)
 	if err != nil {
@@ -706,8 +699,7 @@ func TestReadsGetNoTurn(t *testing.T) {
 	}
 }
 
-// TestRedirectedRequests covers a response that has another address than the
-// request that changed something.
+// The final URL points to the receipt. The crash still belongs to the POST.
 func TestRedirectedRequests(t *testing.T) {
 	redirect := func(app *App) {
 		app.HTTP.Respond("pay.test/charges", httpclienttest.Status(http.StatusSeeOther).WithHeader("Location", "/receipt"))

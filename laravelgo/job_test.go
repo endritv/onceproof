@@ -171,7 +171,6 @@ func TestProcessExplainsWhyItCantFinish(t *testing.T) {
 	}
 }
 
-// unknownTask is a job that the application doesn't list.
 type unknownTask struct{}
 
 func (unknownTask) Handle(context.Context) error { return nil }

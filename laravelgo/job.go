@@ -17,7 +17,6 @@ import (
 	"go.laravel.com/queue"
 )
 
-// queuedJobs is how [Job] runs its work.
 var queuedJobs = kind{
 	label:     "%s",
 	key:       "string(queue.AttemptOf(ctx).ID())",
@@ -139,8 +138,8 @@ type delivery struct {
 	worker  *crash.Worker
 }
 
-// dispatch encodes the job once, because every try gets the same ID. It uses a
-// queue of its own, since the application's runs jobs at once in tests.
+// The app's test queue runs jobs immediately. A separate queue lets us
+// redeliver the same payload with the same job ID.
 func (d *delivery) dispatch(ctx context.Context, job any) error {
 	config := queue.Config{
 		Default:     "onceproof",

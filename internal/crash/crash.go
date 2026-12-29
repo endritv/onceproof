@@ -26,7 +26,6 @@ type Turns struct {
 
 // Worker does the work of one run and can crash once.
 type Worker struct {
-	// recoverer starts the name of the functions that recover a crash.
 	recoverer string
 
 	// mu guards the fields below, because a worker can do several things at
@@ -38,7 +37,6 @@ type Worker struct {
 	state   State
 }
 
-// State is what happened to a worker.
 type State struct {
 	// Crashed is set once the worker crashed, and Dead until it's replaced.
 	Crashed, Dead bool
@@ -63,7 +61,6 @@ func (w *Worker) Start(turns *Turns) {
 	w.working, w.turns = true, turns
 }
 
-// Turns returns a turn for each response that the worker got.
 func (w *Worker) Turns() *Turns {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -101,7 +98,7 @@ func (w *Worker) crashesAfter(request string, recovers bool) bool {
 		return false
 	}
 	if w.turns != nil && w.turns.normal[request] == 0 {
-		// Its address holds seeded data, which differs in every run.
+		// Seeded data can change the path between runs.
 		request = strings.Join(append(strings.SplitN(request, "/", 4)[:3], "..."), "/")
 	}
 	w.seen[request]++
@@ -139,21 +136,18 @@ func CalledBy(name string) bool {
 	}
 }
 
-// Kill makes the worker crash where it is.
 func (w *Worker) Kill() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.state.Crashed, w.state.Dead = true, true
 }
 
-// Replace puts a new worker in the place of a dead one.
 func (w *Worker) Replace() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.state.Dead = false
 }
 
-// State returns what happened to the worker so far.
 func (w *Worker) State() State {
 	w.mu.Lock()
 	defer w.mu.Unlock()
