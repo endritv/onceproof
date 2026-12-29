@@ -70,8 +70,8 @@ func concurrent(t *testing.T, setup func(t *testing.T, run *Run) func(context.Co
 		if strict {
 			effects.CheckMissing(t, normal, did)
 		}
-		for _, r := range effects.Compare(normal, did, run.allowed) {
-			t.Errorf("onceproof: concurrent deliveries repeat work\n  %s   expected %d, got %d", r.Effect, r.Want, r.Got)
+		for _, r := range run.httpLog.Repeats(normal, did, run.allowed) {
+			t.Errorf("onceproof: concurrent deliveries repeat work\n  %s", r)
 		}
 	}
 	if !t.Run("normal run", func(t *testing.T) {

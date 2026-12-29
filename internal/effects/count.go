@@ -30,6 +30,7 @@ type RequestLog struct {
 	assumed       bool
 	started       bool
 	before, after totals
+	hints         map[string]string
 }
 
 type totals struct{ attempts, effects int }
@@ -57,23 +58,16 @@ func (l *RequestLog) setPolicy(host string, trust bool) {
 	l.trusted[host] = trust
 }
 
-// effectiveKey returns the usable key and whether the provider has an
-// explicit policy. Keys on ignored hosts go through the unkeyed path.
-func (l *RequestLog) effectiveKey(request Request) (key string, declared bool) {
-	key = request.key()
-	if key == "" || len(l.trusted) == 0 {
-		return key, false
+func (l *RequestLog) policy(rawURL string) (trusted, declared bool) {
+	if len(l.trusted) == 0 {
+		return false, false
 	}
-	u, err := url.Parse(request.URL)
+	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
-		return key, false
+		return false, false
 	}
-	trust, declared := l.trusted[strings.ToLower(u.Host)]
-	if declared && !trust {
-		return "", true
-	}
-
-	return key, declared
+	trusted, declared = l.trusted[strings.ToLower(u.Host)]
+	return trusted, declared
 }
 
 // assumeKey handles a repeat whose provider has no declared policy.
