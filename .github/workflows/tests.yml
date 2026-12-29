@@ -160,6 +160,8 @@ jobs:
             examples/go.sum
       - name: The safe examples pass
         run: go test -count=1 ./handler ./fixed ./job ./overlap ./timeout ./state ./replay ./outbox
+      - name: Wrong customer and double credit fail on the expected replays
+        run: bash state/verify.sh
       - name: A broker without deduplication repeats the accepted event
         run: |
           status=0

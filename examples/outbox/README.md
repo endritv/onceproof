@@ -34,3 +34,35 @@ interruption. `Count` measures commits and `Check` verifies the exact event
 and final row. The simulated crash unwinds the handler with a panic.
 Use the manual test to exercise the handler's error path on a lost reply.
 Confirm a real broker's deduplication policy separately.
+
+## Apply the same test to a unary gRPC write
+
+If your application already uses gRPC, start a fake server with
+[`bufconn`](https://pkg.go.dev/google.golang.org/grpc/test/bufconn).
+Have it record each accepted shipment before replying. Install this
+interceptor on the test client, using the generated full method name
+for the write. It needs `context` and `google.golang.org/grpc`.
+
+```go
+func afterDispatch(writeMethod string, accepted func()) grpc.UnaryClientInterceptor {
+    return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+        invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+        err := invoke(ctx, method, req, reply, cc, opts...)
+        if err == nil && method == writeMethod {
+            accepted()
+        }
+        return err
+    }
+}
+```
+
+In `StrictFunc` setup, pass `run.Boundary("warehouse")` to
+`afterDispatch` and wrap the result with `grpc.WithUnaryInterceptor`.
+Make the RPC on the delivery goroutine. Use `Count` for accepted shipments
+and `Check` for the shipment ID and the local acknowledgement. A correct
+acknowledgement can hide two accepted shipments.
+
+This simulates a stop after a successful RPC, before the application records
+the reply. If success can mean rejection, check the response too. To simulate
+a server commit followed by an RPC error, have the fake record the write and
+return the error. Verify the handler's own retry and the fake ledger.
