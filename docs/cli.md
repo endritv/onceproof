@@ -7,10 +7,9 @@ scenario must run. Keep your usual Go suite and race checks.
 
 ## Try the broker example
 
-The command and v1 event format are experimental. Both require
-a checkout with the new code. Stable v0.2.2 and core v1.0.0-rc.1 lack these
-events. Build the Unix command with Go 1.25 or newer. The checkout's
-`examples` module needs Go 1.27.1 or newer.
+Core v1.0.0-rc.2 includes the experimental command and [v1 test events](events.md).
+Use Go 1.25+ on Linux or macOS. Stable v0.2.2 and core RC.1 lack events.
+The checkout's `examples` module requires Go 1.27.1+.
 
 From the repository root on Linux or macOS, run the following commands
 individually. The [outbox](../examples/outbox) uses an in-memory broker.
@@ -41,14 +40,10 @@ cd ../job
 
 ## Use the result
 
-To install the command outside the checkout, use the full commit SHA
-of the reviewed main revision. For example, from a clean, pushed checkout
-run the following in a fresh shell.
+To install the command without a checkout, run the following.
 
 ```sh
-rev=$(git rev-parse HEAD)
-cd "$(mktemp -d)"
-GOWORK=off GOTOOLCHAIN=local go install github.com/endritv/onceproof/cmd/onceproof@"$rev"
+go install github.com/endritv/onceproof/cmd/onceproof@v1.0.0-rc.2
 ```
 
 The command ships in the core module. It has no separate module tag.

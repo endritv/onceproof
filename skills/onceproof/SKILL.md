@@ -31,7 +31,7 @@ the same outcome must hold across redelivery or several write responses.
   match even if a retry targets depot 43 instead of 42. Report names
   normalize numeric path segments and omit queries. Counting an SDK call
   does not inject a crash inside it.
-- **Main only, plain Go.** For an accepted publish or successful commit
+- **Core RC.2, plain Go.** For an accepted publish or successful commit
   before acknowledgement, check `go doc github.com/endritv/onceproof.Run.Boundary`
   in the target module. Core v0.2.2 and v1.0.0-rc.1 lack this method.
   On those versions, test the gap with a manual fake and explicit retry.
@@ -43,7 +43,8 @@ the same outcome must hold across redelivery or several write responses.
 
 See the [runnable use cases](https://github.com/endritv/onceproof#when-to-use-onceproof).
 Keep existing project versions unless an upgrade is requested. The examples
-use v0.2.2. The optional `v1.0.0-rc.1` prerelease is for core only.
+use v0.2.2. The `v1.0.0-rc.2` prerelease covers core and its optional CLI.
+The Laravel Go adapter stays at v0.2.2.
 
 To try either example independently, start in an empty directory and run
 `go mod init example.org/retry`. The commands below modify module files.
@@ -198,16 +199,19 @@ registered job or workflow. For `StrictJob`, the job options must allow
   fake effect on the setup goroutine. Both modules reject duplicate names,
   blank names and nil callbacks in v0.2.2. Older versions can silently hide
   an effect. No automatic SDK interception or crash between arbitrary
-  database writes is provided. On main, a test-only unary client interceptor
+  database writes is provided. With core RC.2, a test-only unary client interceptor
   can call `Run.Boundary` after the selected write succeeds on the delivery
   goroutine. [The outbox guide](https://github.com/endritv/onceproof/tree/main/examples/outbox)
   shows how to check the provider ledger and the local acknowledgement.
-- On main, `ONCEPROOF_EVENTS=v1 go test -count=1 -json` emits experimental
+- With core RC.2, `ONCEPROOF_EVENTS=v1 go test -count=1 -json` emits experimental
   [retry attributes](https://github.com/endritv/onceproof/blob/main/docs/events.md).
   Match the exact package and parent. Check the plan and the terminal
   results, including skips. A missing plan gives no evidence of a replay.
-- For a required replay on main, the experimental [CLI](https://github.com/endritv/onceproof/blob/main/docs/cli.md)
+- To require a replay, the experimental [CLI](https://github.com/endritv/onceproof/blob/main/docs/cli.md)
   runs one full parent in the current trusted package on Linux or macOS.
+  It needs v1 events. If the test passes without a plan, report missing
+  evidence. Check the installed versions before suggesting an upgrade.
+  The published adapter lacks the checkout's job and workflow issue codes.
   For example, in `examples/outbox` use
   `onceproof -json -require crash_after_boundary_published_1 TestBoundary`.
   Only exit 0 with a passing summary confirms the replay. Keep the full suite.

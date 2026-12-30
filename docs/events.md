@@ -2,7 +2,12 @@
 
 A filtered replay can disappear without a skip event. To check which replays
 ran, opt in to the experimental v1 attributes with `ONCEPROOF_EVENTS=v1`.
-Other values leave them off. Neither v0.2.2 nor core v1.0.0-rc.1 emits them.
+Core v1.0.0-rc.2 adds these attributes. Other values leave them off.
+The [optional CLI](cli.md) checks the plan and results for one parent.
+
+The checkout includes adapter changes that report job and workflow
+issues. The published Laravel Go adapter v0.2.2 selects core v0.2.2 in a
+new module. Even with core RC.2 it lacks adapter-specific issue codes.
 
 From this checkout, run the same payment test in a plain handler and a
 Laravel Go job. The examples module requires Go 1.27.1+. The core works
