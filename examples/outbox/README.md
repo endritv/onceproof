@@ -4,18 +4,25 @@ The [relay](relay_test.go) publishes `evt-42` and marks its outbox row sent
 only after the broker replies. The row and the fake broker's ledger survive
 redelivery in memory. No broker or database is required.
 
-Run the safe control from a checkout of main with Go 1.27.1 or newer.
-The hook is unreleased and absent from core v0.2.2 and v1.0.0-rc.1.
-The fake deduplicates by event ID across retries.
+Core v1.0.0-rc.2 adds the `Run.Boundary` hook used here. Run the commands
+one at a time. The first test run should pass. The second disables
+deduplication and should fail.
+
+From the repository root with Go 1.27.1 or newer, use the examples module.
 
 ```sh
 go -C examples test -race -count=1 -v ./outbox
+ONCEPROOF_OUTBOX_UNSAFE=1 go -C examples test -race -count=1 -v ./outbox
 ```
 
-Now let the fake commit every publish. The following command should fail.
+For a standalone test with Go 1.25+, copy only [relay_test.go](relay_test.go)
+into an empty directory and run these commands there.
 
 ```sh
-ONCEPROOF_OUTBOX_UNSAFE=1 go -C examples test -race -count=1 -v ./outbox
+go mod init example.org/relay
+go get github.com/endritv/onceproof@v1.0.0-rc.2
+go test -count=1 -v .
+ONCEPROOF_OUTBOX_UNSAFE=1 go test -count=1 -v .
 ```
 
 | Test | What happens with deduplication disabled |

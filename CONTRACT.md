@@ -124,11 +124,11 @@ See `TestStrictEmailIDsAcrossSentAndQueuedReceipts`.
   skips that replay and strict mode fails. A pass covers only the paths and
   schedules exercised.
 
-### Named boundaries on main
+### Named boundaries
 
-`Run.Boundary` is available on main only for plain Go. Core v0.2.2 and
-v1.0.0-rc.1 remain unchanged. Register one hook per operation on the
-`Func` or `StrictFunc` setup goroutine. Recreate it in every setup.
+Core v1.0.0-rc.2 adds `Run.Boundary` for plain Go.
+Register one hook per operation on the `Func` or `StrictFunc` setup
+goroutine. Recreate it in every setup.
 Use a short, nonsecret name matching `[a-zA-Z0-9][a-zA-Z0-9_-]*`. Call the
 hook directly on the handler goroutine after a fake accepts an operation or a
 wrapper successfully commits, before acknowledging it. An error or cancellation
@@ -163,7 +163,7 @@ broker error. The existing fixture lifetime applies. See
 `TestBoundaryReplaysEachOccurrenceAlongsideHTTP`, `TestBoundaryDiagnostics`
 and the core Unix `TestKilledWorker`.
 
-## Experimental test attributes on main
+## Experimental test attributes in core RC.2
 
 [The v1 event format](docs/events.md) is opt-in. Its version identifies
 the schema independently of module tags. Use the terminal Go events for

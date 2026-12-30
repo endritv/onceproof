@@ -9,9 +9,20 @@ minor version may change the API.
   avoid a [`database/sql` deadlock](https://github.com/golang/go/issues/81151)
   in Go 1.27.0. The published adapter v0.2.2 declares Go 1.27. The core
   module's minimum stays at Go 1.25.
-- The development adapter requires core commit `9a77f01` for the shared
-  test harness. Without it, `go mod tidy` fails in fresh adapter consumers.
-  Pin the matching tagged core before publishing the next adapter.
+- The development adapter pins core commit `e5f7b415f8c3` for the shared
+  test harness, request diagnostics and retry attributes. Pin a matching
+  published core before releasing the adapter.
+
+## 1.0.0-rc.2 (core prerelease)
+
+- Use [`Run.Boundary`](examples/outbox) in a fake to replay the gap between
+  a successful write and the worker recording it.
+- HTTP repeat reports distinguish missing keys, changed keys and providers
+  configured with `IgnoreKeys`.
+- Set `ONCEPROOF_EVENTS=v1` for [Go test attributes](docs/events.md).
+  The optional [CLI](docs/cli.md) checks that a test ran its planned replays.
+  Both the attributes and the command are experimental.
+- The core and CLI require Go 1.25+. The adapter remains at v0.2.2.
 
 ## 0.2.2 (2026-12-28)
 
